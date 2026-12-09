@@ -1,0 +1,109 @@
+package com.gtnewhorizons.palettized.storage;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.lang.reflect.Field;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.Objects;
+import java.util.Random;
+import java.util.Set;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+/** Checks {@link PalettizedArray} against a plain int array over random writes. */
+class PalettizedArrayTest {
+
+    private static final int SECTION_SIZE = 4096;
+    private static final long SEED = 1;
+
+    /**
+     * Returns pools of distinct values at the sizes where the layout changes:
+     * <ul>
+     * <li>one value</li>
+     * <li>a full palette of 1, 4, and 8 bits</li>
+     * <li>one value past each full palette</li>
+     * <li>a pool that needs the words to store the values themselves</li>
+     * </ul>
+     * Each pool of two or more values has 0 and {@code maxValue}.
+     */
+    static Stream<Arguments> valuePools() {
+        final int SMALL_MAX_VALUE = 1 << 12;
+        return Stream.of(1, 2, 3, 16, 17, 256, 257, 1000)
+            .flatMap(count -> Stream.of(Arguments.of(count, SMALL_MAX_VALUE), Arguments.of(count, Integer.MAX_VALUE)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("valuePools")
+    void getReturnsTheLastValueSet(int distinctValues, int maxValue) {
+        final int WRITES = 20_000;
+        Random random = new Random(SEED + Objects.hash(distinctValues, maxValue));
+        int[] pool = pickDistinct(random, distinctValues, maxValue);
+        int[] expected = new int[SECTION_SIZE];
+        Arrays.fill(expected, pool[0]);
+        PalettizedArray array = new PalettizedArray(SECTION_SIZE, pool[0]);
+
+        for (int write = 0; write < WRITES; write++) {
+            int index = random.nextInt(SECTION_SIZE);
+            int value = pool[random.nextInt(pool.length)];
+            assertEquals(expected[index], array.set(index, value));
+            expected[index] = value;
+        }
+        for (int i = 0; i < SECTION_SIZE; i++) {
+            assertEquals(expected[i], array.get(i));
+        }
+    }
+
+    @Test
+    void unusedValuesDoNotGrowThePalette() throws ReflectiveOperationException {
+        final int CHANGES = 10_000;
+        final int STATES_IN_USE = 4;
+        // the states in use, the value between the two calls, and the value being added
+        final int MAX_BITS = 3;
+        Random random = new Random(SEED);
+        int[] expected = new int[SECTION_SIZE];
+        PalettizedArray array = new PalettizedArray(SECTION_SIZE, 0);
+
+        // each change writes a value that later writes don't use, then the final value. Vanilla writes a block and then
+        // the block's metadata the same way
+        for (int change = 0; change < CHANGES; change++) {
+            int index = random.nextInt(SECTION_SIZE);
+            int value = random.nextInt(STATES_IN_USE);
+            array.set(index, STATES_IN_USE + change);
+            array.set(index, value);
+            expected[index] = value;
+            assertTrue(readBits(array) <= MAX_BITS);
+        }
+        for (int i = 0; i < SECTION_SIZE; i++) {
+            assertEquals(expected[i], array.get(i));
+        }
+    }
+
+    private static int[] pickDistinct(Random random, int count, int maxValue) {
+        Set<Integer> values = new LinkedHashSet<>();
+        values.add(maxValue);
+        values.add(0);
+        while (values.size() < count) {
+            values.add(random.nextInt(maxValue));
+        }
+        return values.stream()
+            .limit(count)
+            .mapToInt(Integer::intValue)
+            .toArray();
+    }
+
+    private static int readBits(PalettizedArray array) throws ReflectiveOperationException {
+        Field layoutField = PalettizedArray.class.getDeclaredField("layout");
+        layoutField.setAccessible(true);
+        Object layout = layoutField.get(array);
+        Field bitsField = layout.getClass()
+            .getDeclaredField("bits");
+        bitsField.setAccessible(true);
+        return bitsField.getInt(layout);
+    }
+}

@@ -35,4 +35,11 @@
  */
 dependencies {
     //runtimeOnlyNonPublishable("com.github.GTNewHorizons:NotEnoughItems:2.7.69-GTNH:dev")
+    implementation("com.falsepattern:chunkapi-mc1.7.10:0.8.4:dev")
+    implementation("com.falsepattern:endlessids-mc1.7.10:1.7.4:dev")
+    implementation("com.falsepattern:falsepatternlib-mc1.7.10:1.12.2:dev")
+
+    testImplementation(platform("org.junit:junit-bom:5.11.4"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
