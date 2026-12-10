@@ -164,11 +164,12 @@ public final class PalettizedArray {
         }
     }
 
-    // copies the entries of source in index order, through remap where remap isn't null
+    // copies the entries of source in index order, through remap where remap isn't null, and marks each index of
+    // source that an entry holds where used isn't null
     private PalettizedArray(PalettizedArray source, int bits, @Nullable int[] palette, int paletteSize,
-        @Nullable int[] remap) {
+        @Nullable int[] remap, @Nullable boolean[] used) {
         this(source.size, bits, palette, paletteSize, source.resolver);
-        if (remap == null && bits == source.bits) {
+        if (remap == null && used == null && bits == source.bits) {
             System.arraycopy(source.words, 0, words, 0, words.length);
             return;
         }
@@ -178,6 +179,9 @@ public final class PalettizedArray {
             int end = Math.min(entry + valuesPerWord, size);
             for (int shift = 0; entry < end; entry++, shift += bits) {
                 int stored = source.readStored(entry);
+                if (used != null) {
+                    used[stored] = true;
+                }
                 packed |= (long) (remap == null ? stored : remap[stored]) << shift;
             }
             words[word] = packed;
@@ -263,7 +267,7 @@ public final class PalettizedArray {
     }
 
     public PalettizedArray copy() {
-        return new PalettizedArray(this, bits, palette == null ? null : palette.clone(), paletteSize, null);
+        return new PalettizedArray(this, bits, palette == null ? null : palette.clone(), paletteSize, null, null);
     }
 
     /** Copies the values into the first {@code size} entries of {@code target}, reading one word at a time. */
@@ -394,39 +398,41 @@ public final class PalettizedArray {
     }
 
     /**
-     * Returns a copy with room for {@code value}. Removes the palette values that the entries don't use before the
-     * palette grows.
+     * Returns a copy with room for {@code value}. The copy that grows the array marks the palette values in use, and
+     * when the entries don't use them all, a copy without the unused values takes its place.
      */
     private PalettizedArray resizeFor(int value) {
         if (palette == null) {
-            return new PalettizedArray(this, countBitsToHold(value), null, 0, null);
+            return new PalettizedArray(this, countBitsToHold(value), null, 0, null, null);
         }
-        PalettizedArray compacted = compact();
-        if (compacted != null) {
-            return compacted;
-        }
+        // the palette is full, so every index of an entry is in the palette
+        boolean[] used = new boolean[paletteSize];
+        PalettizedArray grown;
         if (paletteSize < MAX_PALETTE_SIZE) {
             int widerBits = bits == 0 ? 1 : bits * 2;
-            return new PalettizedArray(this, widerBits, Arrays.copyOf(palette, 1 << widerBits), paletteSize, null);
+            grown = new PalettizedArray(
+                this,
+                widerBits,
+                Arrays.copyOf(palette, 1 << widerBits),
+                paletteSize,
+                null,
+                used);
+        } else {
+            int maxValue = value;
+            for (int i = 0; i < paletteSize; i++) {
+                maxValue = Math.max(maxValue, palette[i]);
+            }
+            grown = new PalettizedArray(this, countBitsToHold(maxValue), null, 0, palette, used);
         }
-        int maxValue = value;
-        for (int i = 0; i < paletteSize; i++) {
-            maxValue = Math.max(maxValue, palette[i]);
-        }
-        return new PalettizedArray(this, countBitsToHold(maxValue), null, 0, palette);
+        PalettizedArray compacted = compact(used);
+        return compacted != null ? compacted : grown;
     }
 
     // a palette keeps a value after the last entry with the value changes, so a section that held many blocks over time
-    // has values that no entry uses. compact() drops those values before the palette grows
+    // has values that no entry uses. Dropping them makes room without growing the palette. Returns null when the
+    // entries use every value
     @Nullable
-    private PalettizedArray compact() {
-        if (bits == 0) {
-            return null;
-        }
-        boolean[] used = new boolean[paletteSize];
-        for (int i = 0; i < size; i++) {
-            used[readStored(i)] = true;
-        }
+    private PalettizedArray compact(boolean[] used) {
         int[] remap = new int[paletteSize];
         int[] newPalette = new int[palette.length];
         int newSize = 0;
@@ -439,7 +445,7 @@ public final class PalettizedArray {
         if (newSize == paletteSize) {
             return null;
         }
-        return new PalettizedArray(this, bits, newPalette, newSize, remap);
+        return new PalettizedArray(this, bits, newPalette, newSize, remap, null);
     }
 
     // rounded up to a power of 2
