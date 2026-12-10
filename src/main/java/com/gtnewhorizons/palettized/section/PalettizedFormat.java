@@ -1,4 +1,4 @@
-package com.gtnewhorizons.palettized.storage;
+package com.gtnewhorizons.palettized.section;
 
 import java.nio.ByteBuffer;
 import java.util.function.IntFunction;
@@ -10,6 +10,7 @@ import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
 import com.gtnewhorizons.palettized.Palettized;
+import com.gtnewhorizons.palettized.palette.PalettizedArray;
 
 /**
  * Reads and writes the palettes of a section in Palettized's saves and packets. A section tag holds one int array,

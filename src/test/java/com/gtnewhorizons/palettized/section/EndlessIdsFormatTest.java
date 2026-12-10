@@ -1,5 +1,6 @@
-package com.gtnewhorizons.palettized.storage;
+package com.gtnewhorizons.palettized.section;
 
+import static com.gtnewhorizons.palettized.palette.TestArrays.readValues;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -14,6 +15,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+
+import com.gtnewhorizons.palettized.palette.PalettizedArray;
 
 /** Checks that {@link EndlessIdsFormat} reads back what it writes, and reads EndlessIDs' layout. */
 class EndlessIdsFormatTest {
@@ -47,10 +50,7 @@ class EndlessIdsFormatTest {
 
         format.writeNbt(PalettizedArray.copyOf(values, null), sectionTag);
 
-        assertArrayEquals(
-            values,
-            format.readNbt(sectionTag, null)
-                .copyValues());
+        assertArrayEquals(values, readValues(format.readNbt(sectionTag, null), PalettizedSection.SIZE));
     }
 
     @ParameterizedTest
@@ -64,10 +64,7 @@ class EndlessIdsFormatTest {
         int written = buffer.position();
         buffer.flip();
 
-        assertArrayEquals(
-            values,
-            format.readPacket(buffer, flag, null)
-                .copyValues());
+        assertArrayEquals(values, readValues(format.readPacket(buffer, flag, null), PalettizedSection.SIZE));
         assertEquals(written, buffer.position());
     }
 

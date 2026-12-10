@@ -10,11 +10,12 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 
 import com.falsepattern.endlessids.managers.BlockMetaManager;
-import com.gtnewhorizons.palettized.storage.EndlessIdsFormat;
+import com.gtnewhorizons.palettized.section.EndlessIdsFormat;
 
 /**
- * Saves, sends and copies the metadata palette of a section in EndlessIDs' format. The manager keeps its ChunkAPI ID,
- * so a world's list of managers doesn't change.
+ * Reads and writes the metadata palette of a section in EndlessIDs' format for code that calls EndlessIDs' manager
+ * itself. ChunkAPI doesn't call the manager with Palettized loaded, but HydroEnergy creates the manager and calls it
+ * for its own chunk packets.
  */
 @Mixin(value = BlockMetaManager.class, remap = false)
 public abstract class MixinBlockMetaManager {

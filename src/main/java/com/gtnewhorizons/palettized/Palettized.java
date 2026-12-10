@@ -5,7 +5,7 @@ import org.apache.logging.log4j.Logger;
 
 import com.falsepattern.chunk.api.DataRegistry;
 import com.falsepattern.endlessids.config.GeneralConfig;
-import com.gtnewhorizons.palettized.storage.PalettizedBlockManager;
+import com.gtnewhorizons.palettized.section.PalettizedBlockManager;
 
 import cpw.mods.fml.common.Mod;
 import cpw.mods.fml.common.event.FMLInitializationEvent;

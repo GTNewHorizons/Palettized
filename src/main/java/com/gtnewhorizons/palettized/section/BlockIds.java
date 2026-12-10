@@ -1,8 +1,10 @@
-package com.gtnewhorizons.palettized.storage;
+package com.gtnewhorizons.palettized.section;
 
 import javax.annotation.Nullable;
 
 import net.minecraft.block.Block;
+
+import com.gtnewhorizons.palettized.palette.PalettizedArray;
 
 /** Resolves the block IDs of a block ID palette. */
 public final class BlockIds {

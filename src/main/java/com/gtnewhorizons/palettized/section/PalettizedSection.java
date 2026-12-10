@@ -1,6 +1,8 @@
-package com.gtnewhorizons.palettized.storage;
+package com.gtnewhorizons.palettized.section;
 
 import javax.annotation.Nullable;
+
+import com.gtnewhorizons.palettized.palette.PalettizedArray;
 
 /**
  * The palettes of an {@link net.minecraft.world.chunk.storage.ExtendedBlockStorage}, which

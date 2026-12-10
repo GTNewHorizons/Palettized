@@ -1,4 +1,4 @@
-package com.gtnewhorizons.palettized.storage;
+package com.gtnewhorizons.palettized.section;
 
 import java.nio.ByteBuffer;
 import java.nio.ShortBuffer;
@@ -10,6 +10,8 @@ import javax.annotation.Nullable;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
+
+import com.gtnewhorizons.palettized.palette.PalettizedArray;
 
 /**
  * Reads and writes the block IDs or the metadata of a section in the arrays of EndlessIDs' saves and packets.

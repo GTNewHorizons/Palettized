@@ -1,5 +1,6 @@
-package com.gtnewhorizons.palettized.storage;
+package com.gtnewhorizons.palettized.palette;
 
+import static com.gtnewhorizons.palettized.palette.TestArrays.readValues;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -76,7 +77,7 @@ class PalettizedArrayTest {
         }
         PalettizedArray array = PalettizedArray.copyOf(expected.clone(), Integer::valueOf);
 
-        assertArrayEquals(expected, array.copyValues());
+        assertArrayEquals(expected, readValues(array, SECTION_SIZE));
         for (int write = 0; write < WRITES; write++) {
             int index = random.nextInt(SECTION_SIZE);
             int value = pool[random.nextInt(pool.length)];
@@ -84,7 +85,7 @@ class PalettizedArrayTest {
             array = array.set(index, value);
             expected[index] = value;
         }
-        assertArrayEquals(expected, array.copyValues());
+        assertArrayEquals(expected, readValues(array, SECTION_SIZE));
         for (int i = 0; i < SECTION_SIZE; i++) {
             assertEquals(Integer.valueOf(expected[i]), array.getObject(i));
         }
@@ -114,7 +115,7 @@ class PalettizedArrayTest {
             }
             expected[index] = expected[from];
         }
-        assertArrayEquals(expected, array.copyValues());
+        assertArrayEquals(expected, readValues(array, SECTION_SIZE));
     }
 
     @Test

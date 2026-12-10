@@ -17,10 +17,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.falsepattern.endlessids.Hooks;
 import com.falsepattern.endlessids.mixin.helpers.SubChunkBlockHook;
-import com.gtnewhorizons.palettized.storage.BlockIds;
-import com.gtnewhorizons.palettized.storage.EndlessIdsFormat;
-import com.gtnewhorizons.palettized.storage.PalettizedArray;
-import com.gtnewhorizons.palettized.storage.PalettizedSection;
+import com.gtnewhorizons.palettized.palette.PalettizedArray;
+import com.gtnewhorizons.palettized.section.BlockIds;
+import com.gtnewhorizons.palettized.section.EndlessIdsFormat;
+import com.gtnewhorizons.palettized.section.PalettizedSection;
 
 /**
  * Stores the block IDs and metadata of a section in two palettes in place of EndlessIDs' arrays. The priority puts this

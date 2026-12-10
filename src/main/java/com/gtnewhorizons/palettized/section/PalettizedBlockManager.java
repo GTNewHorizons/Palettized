@@ -1,4 +1,4 @@
-package com.gtnewhorizons.palettized.storage;
+package com.gtnewhorizons.palettized.section;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;

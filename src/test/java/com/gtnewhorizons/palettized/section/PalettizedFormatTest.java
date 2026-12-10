@@ -1,5 +1,6 @@
-package com.gtnewhorizons.palettized.storage;
+package com.gtnewhorizons.palettized.section;
 
+import static com.gtnewhorizons.palettized.palette.TestArrays.readValues;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -15,6 +16,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+
+import com.gtnewhorizons.palettized.palette.PalettizedArray;
 
 /** Checks that {@link PalettizedFormat} reads back what it writes, and reads damaged input as air or rejects it. */
 class PalettizedFormatTest {
@@ -42,8 +45,8 @@ class PalettizedFormatTest {
         PalettizedFormat.SectionPalettes read = PalettizedFormat
             .readInts(PalettizedFormat.writeInts(blockIds, PalettizedArray.copyOf(metadataValues, null)), null);
 
-        assertArrayEquals(blockIdValues, read.blockIds.copyValues());
-        assertArrayEquals(metadataValues, read.metadata.copyValues());
+        assertArrayEquals(blockIdValues, readValues(read.blockIds, PalettizedSection.SIZE));
+        assertArrayEquals(metadataValues, readValues(read.metadata, PalettizedSection.SIZE));
         assertArrayEquals(blockIds.countPaletteValues(), read.counts);
     }
 
@@ -57,10 +60,7 @@ class PalettizedFormatTest {
         int written = buffer.position();
         buffer.flip();
 
-        assertArrayEquals(
-            values,
-            PalettizedFormat.readPacketArray(buffer, null)
-                .copyValues());
+        assertArrayEquals(values, readValues(PalettizedFormat.readPacketArray(buffer, null), PalettizedSection.SIZE));
         assertEquals(written, buffer.position());
     }
 

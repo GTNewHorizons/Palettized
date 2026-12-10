@@ -1,4 +1,4 @@
-package com.gtnewhorizons.palettized.storage;
+package com.gtnewhorizons.palettized.palette;
 
 import java.util.Arrays;
 import java.util.function.IntFunction;
@@ -262,12 +262,6 @@ public final class PalettizedArray {
 
     public PalettizedArray copy() {
         return new PalettizedArray(this, bits, palette == null ? null : palette.clone(), paletteSize, null);
-    }
-
-    public int[] copyValues() {
-        int[] values = new int[size];
-        copyValues(values);
-        return values;
     }
 
     /** Copies the values into the first {@code size} entries of {@code target}, reading one word at a time. */

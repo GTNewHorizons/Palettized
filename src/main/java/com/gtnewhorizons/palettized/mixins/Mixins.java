@@ -13,7 +13,7 @@ public enum Mixins implements IMixins {
             .addCommonMixins("minecraft.MixinExtendedBlockStorage")
             .setApplyIf(() -> true)
             .setPhase(Phase.EARLY)),
-    SECTION_DATA(new MixinBuilder("EndlessIDs' block managers save and send the palettes")
+    SECTION_DATA(new MixinBuilder("EndlessIDs' block managers read and write the palettes for direct callers")
             .addCommonMixins("endlessids.MixinBlockIDManager", "endlessids.MixinBlockMetaManager")
             .setApplyIf(() -> true)
             .setPhase(Phase.EARLY));
