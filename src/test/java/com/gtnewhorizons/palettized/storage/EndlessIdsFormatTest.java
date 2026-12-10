@@ -45,11 +45,11 @@ class EndlessIdsFormatTest {
         int[] values = generateValues(format, maxValue);
         NBTTagCompound sectionTag = new NBTTagCompound();
 
-        format.writeNbt(new PalettizedArray(values), sectionTag);
+        format.writeNbt(PalettizedArray.copyOf(values, null), sectionTag);
 
         assertArrayEquals(
             values,
-            format.readNbt(sectionTag)
+            format.readNbt(sectionTag, null)
                 .copyValues());
     }
 
@@ -60,13 +60,13 @@ class EndlessIdsFormatTest {
         int[] values = generateValues(format, maxValue);
         ByteBuffer buffer = ByteBuffer.allocate(BUFFER_BYTES);
 
-        int flag = format.writePacket(new PalettizedArray(values), buffer);
+        int flag = format.writePacket(PalettizedArray.copyOf(values, null), buffer);
         int written = buffer.position();
         buffer.flip();
 
         assertArrayEquals(
             values,
-            format.readPacket(buffer, flag)
+            format.readPacket(buffer, flag, null)
                 .copyValues());
         assertEquals(written, buffer.position());
     }
@@ -101,15 +101,15 @@ class EndlessIdsFormatTest {
 
         assertEquals(
             0x123456,
-            EndlessIdsFormat.BLOCK_IDS.readNbt(sectionTag)
+            EndlessIdsFormat.BLOCK_IDS.readNbt(sectionTag, null)
                 .get(INDEX));
         assertEquals(
             0x789A,
-            EndlessIdsFormat.METADATA.readNbt(sectionTag)
+            EndlessIdsFormat.METADATA.readNbt(sectionTag, null)
                 .get(INDEX));
         assertEquals(
             0,
-            EndlessIdsFormat.BLOCK_IDS.readNbt(sectionTag)
+            EndlessIdsFormat.BLOCK_IDS.readNbt(sectionTag, null)
                 .get(0));
     }
 

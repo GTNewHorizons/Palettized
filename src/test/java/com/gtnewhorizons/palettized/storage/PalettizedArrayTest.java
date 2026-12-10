@@ -1,11 +1,14 @@
 package com.gtnewhorizons.palettized.storage;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
@@ -46,41 +49,96 @@ class PalettizedArrayTest {
         int[] pool = pickDistinct(random, distinctValues, maxValue);
         int[] expected = new int[SECTION_SIZE];
         Arrays.fill(expected, pool[0]);
-        PalettizedArray array = new PalettizedArray(SECTION_SIZE, pool[0]);
+        PalettizedArray array = new PalettizedArray(SECTION_SIZE, pool[0], Integer::valueOf);
 
         for (int write = 0; write < WRITES; write++) {
             int index = random.nextInt(SECTION_SIZE);
             int value = pool[random.nextInt(pool.length)];
-            assertEquals(expected[index], array.set(index, value));
+            assertEquals(expected[index], array.get(index));
+            array = array.set(index, value);
             expected[index] = value;
         }
         for (int i = 0; i < SECTION_SIZE; i++) {
             assertEquals(expected[i], array.get(i));
+            assertEquals(Integer.valueOf(expected[i]), array.getObject(i));
         }
+    }
+
+    @ParameterizedTest
+    @MethodSource("valuePools")
+    void arrayBuiltFromValuesReturnsThemAndTakesWrites(int distinctValues, int maxValue) {
+        final int WRITES = 20_000;
+        Random random = new Random(SEED + Objects.hash(distinctValues, maxValue));
+        int[] pool = pickDistinct(random, distinctValues, maxValue);
+        int[] expected = new int[SECTION_SIZE];
+        for (int i = 0; i < SECTION_SIZE; i++) {
+            expected[i] = pool[i % pool.length];
+        }
+        PalettizedArray array = PalettizedArray.copyOf(expected.clone(), Integer::valueOf);
+
+        assertArrayEquals(expected, array.copyValues());
+        for (int write = 0; write < WRITES; write++) {
+            int index = random.nextInt(SECTION_SIZE);
+            int value = pool[random.nextInt(pool.length)];
+            assertEquals(expected[index], array.get(index));
+            array = array.set(index, value);
+            expected[index] = value;
+        }
+        assertArrayEquals(expected, array.copyValues());
+        for (int i = 0; i < SECTION_SIZE; i++) {
+            assertEquals(Integer.valueOf(expected[i]), array.getObject(i));
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("valuePools")
+    void objectSetWritesTheValueOfTheObject(int distinctValues, int maxValue) {
+        final int WRITES = 20_000;
+        Random random = new Random(SEED + Objects.hash(distinctValues, maxValue));
+        int[] pool = pickDistinct(random, distinctValues, maxValue);
+        int[] expected = new int[SECTION_SIZE];
+        for (int i = 0; i < SECTION_SIZE; i++) {
+            expected[i] = pool[i % pool.length];
+        }
+        // one object per value, so identity matches value
+        Map<Integer, Object> objectOfValue = new HashMap<>();
+        PalettizedArray array = PalettizedArray
+            .copyOf(expected.clone(), value -> objectOfValue.computeIfAbsent(value, unused -> new Object()));
+
+        for (int write = 0; write < WRITES; write++) {
+            int index = random.nextInt(SECTION_SIZE);
+            int from = random.nextInt(SECTION_SIZE);
+            Object object = array.getObject(from);
+            if (!array.trySetObject(index, object)) {
+                array = array.set(index, expected[from]);
+            }
+            expected[index] = expected[from];
+        }
+        assertArrayEquals(expected, array.copyValues());
     }
 
     @Test
     void unusedValuesDoNotGrowThePalette() throws ReflectiveOperationException {
         final int CHANGES = 10_000;
         final int STATES_IN_USE = 4;
-        // the states in use, the value between the two calls, and the value being added
-        final int MAX_BITS = 3;
+        // the states in use, the value written last, and the value being added, in a power of 2
+        final int MAX_BITS = 4;
         Random random = new Random(SEED);
         int[] expected = new int[SECTION_SIZE];
-        PalettizedArray array = new PalettizedArray(SECTION_SIZE, 0);
+        PalettizedArray array = new PalettizedArray(SECTION_SIZE, 0, Integer::valueOf);
 
-        // each change writes a value that later writes don't use, then the final value. Vanilla writes a block and then
-        // the block's metadata the same way
+        // each change writes a value that later writes don't use, then the final value
         for (int change = 0; change < CHANGES; change++) {
             int index = random.nextInt(SECTION_SIZE);
             int value = random.nextInt(STATES_IN_USE);
-            array.set(index, STATES_IN_USE + change);
-            array.set(index, value);
+            array = array.set(index, STATES_IN_USE + change)
+                .set(index, value);
             expected[index] = value;
             assertTrue(readBits(array) <= MAX_BITS);
         }
         for (int i = 0; i < SECTION_SIZE; i++) {
             assertEquals(expected[i], array.get(i));
+            assertEquals(Integer.valueOf(expected[i]), array.getObject(i));
         }
     }
 
@@ -98,12 +156,8 @@ class PalettizedArrayTest {
     }
 
     private static int readBits(PalettizedArray array) throws ReflectiveOperationException {
-        Field layoutField = PalettizedArray.class.getDeclaredField("layout");
-        layoutField.setAccessible(true);
-        Object layout = layoutField.get(array);
-        Field bitsField = layout.getClass()
-            .getDeclaredField("bits");
+        Field bitsField = PalettizedArray.class.getDeclaredField("bits");
         bitsField.setAccessible(true);
-        return bitsField.getInt(layout);
+        return bitsField.getInt(array);
     }
 }

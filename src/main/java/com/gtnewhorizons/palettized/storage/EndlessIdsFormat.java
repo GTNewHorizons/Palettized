@@ -2,6 +2,8 @@ package com.gtnewhorizons.palettized.storage;
 
 import java.nio.ByteBuffer;
 import java.nio.ShortBuffer;
+import java.util.Arrays;
+import java.util.function.IntFunction;
 
 import javax.annotation.Nullable;
 
@@ -24,7 +26,8 @@ import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
  */
 public enum EndlessIdsFormat {
 
-    BLOCK_IDS(new String[] { "Blocks", "Add", "BlocksB2Hi", "BlocksB3" }, new int[] { 8, 4, 4, 8 }, "Blocks16", 0) {
+    BLOCK_IDS(new String[] { "Blocks", "Add", "BlocksB2Hi", "BlocksB3" }, new int[] { 8, 4, 4, 8 }, "Blocks16", 0,
+        BlockIds::resolveBlock) {
 
         @Override
         PalettizedArray getArray(PalettizedSection section) {
@@ -36,7 +39,7 @@ public enum EndlessIdsFormat {
             section.palettized$setBlockIds(array);
         }
     },
-    METADATA(new String[] { "Data", "Data1High", "Data2" }, new int[] { 4, 4, 8 }, "Data16", 1) {
+    METADATA(new String[] { "Data", "Data1High", "Data2" }, new int[] { 4, 4, 8 }, "Data16", 1, null) {
 
         @Override
         PalettizedArray getArray(PalettizedSection section) {
@@ -49,17 +52,28 @@ public enum EndlessIdsFormat {
         }
     };
 
+    // one buffer per thread: chunks load on Forge's chunk I/O thread and the main thread, and packets arrive on the
+    // client thread
+    private static final ThreadLocal<int[]> VALUES = ThreadLocal.withInitial(() -> new int[PalettizedSection.SIZE]);
+    private static final ThreadLocal<byte[]> LAYER_BYTES = ThreadLocal
+        .withInitial(() -> new byte[PalettizedSection.SIZE]);
+
     private final String[] layerTags;
     private final int[] layerBits;
     // NotEnoughIDs saves one array of 16-bit values under this tag
     private final String shortsTag;
     private final int oneLayerFlag;
+    // the resolver of the arrays that the section methods create
+    @Nullable
+    private final IntFunction<Object> sectionResolver;
 
-    EndlessIdsFormat(String[] layerTags, int[] layerBits, String shortsTag, int oneLayerFlag) {
+    EndlessIdsFormat(String[] layerTags, int[] layerBits, String shortsTag, int oneLayerFlag,
+        @Nullable IntFunction<Object> sectionResolver) {
         this.layerTags = layerTags;
         this.layerBits = layerBits;
         this.shortsTag = shortsTag;
         this.oneLayerFlag = oneLayerFlag;
+        this.sectionResolver = sectionResolver;
     }
 
     abstract PalettizedArray getArray(PalettizedSection section);
@@ -71,7 +85,7 @@ public enum EndlessIdsFormat {
     }
 
     public void readNbt(ExtendedBlockStorage section, NBTTagCompound sectionTag) {
-        setArray((PalettizedSection) section, readNbt(sectionTag));
+        setArray((PalettizedSection) section, readNbt(sectionTag, sectionResolver));
     }
 
     public void writeChunkPacket(Chunk chunk, int sectionMask, ByteBuffer buffer) {
@@ -92,7 +106,7 @@ public enum EndlessIdsFormat {
         int flags = buffer.getInt();
         for (int i = 0; i < sections.length; i++) {
             if ((sectionMask & 1 << i) != 0 && sections[i] != null) {
-                setArray((PalettizedSection) sections[i], readPacket(buffer, flags >>> i * 2 & 0b11));
+                setArray((PalettizedSection) sections[i], readPacket(buffer, flags >>> i * 2 & 0b11, sectionResolver));
             }
         }
     }
@@ -105,7 +119,7 @@ public enum EndlessIdsFormat {
 
     public void readCubePacket(ExtendedBlockStorage section, ByteBuffer buffer) {
         int flag = buffer.get();
-        setArray((PalettizedSection) section, readPacket(buffer, flag));
+        setArray((PalettizedSection) section, readPacket(buffer, flag, sectionResolver));
     }
 
     public void copySection(ExtendedBlockStorage from, ExtendedBlockStorage to) {
@@ -113,102 +127,121 @@ public enum EndlessIdsFormat {
     }
 
     void writeNbt(PalettizedArray array, NBTTagCompound sectionTag) {
-        int[] values = array.copyValues();
+        int[] values = VALUES.get();
+        array.copyValues(values);
         int layers = countLayers(values);
         for (int layer = 0; layer < layers; layer++) {
-            sectionTag.setByteArray(layerTags[layer], encodeLayer(values, layer));
+            byte[] layerBytes = new byte[countLayerBytes(layer)];
+            encodeLayer(values, layer, layerBytes);
+            sectionTag.setByteArray(layerTags[layer], layerBytes);
         }
     }
 
-    PalettizedArray readNbt(NBTTagCompound sectionTag) {
-        int[] values = new int[PalettizedSection.SIZE];
+    PalettizedArray readNbt(NBTTagCompound sectionTag, @Nullable IntFunction<Object> resolver) {
+        int[] values = VALUES.get();
+        Arrays.fill(values, 0);
         if (sectionTag.hasKey(shortsTag)) {
             ShortBuffer shorts = ByteBuffer.wrap(sectionTag.getByteArray(shortsTag))
                 .asShortBuffer();
             for (int i = 0; i < values.length && i < shorts.limit(); i++) {
                 values[i] = shorts.get(i) & 0xFFFF;
             }
-            return new PalettizedArray(values);
+            return PalettizedArray.copyOf(values, resolver);
         }
         for (int layer = 0; layer < layerTags.length; layer++) {
             // a missing tag is a layer that no value of the section reaches
             if (sectionTag.hasKey(layerTags[layer])) {
-                decodeLayer(sectionTag.getByteArray(layerTags[layer]), layer, values);
+                byte[] layerBytes = sectionTag.getByteArray(layerTags[layer]);
+                decodeLayer(layerBytes, Math.min(layerBytes.length, countLayerBytes(layer)), layer, values);
             }
         }
-        return new PalettizedArray(values);
+        return PalettizedArray.copyOf(values, resolver);
     }
 
     /** Writes the layers that the values need, and returns the packet flag of the layers. */
     int writePacket(PalettizedArray array, ByteBuffer buffer) {
-        int[] values = array.copyValues();
+        int[] values = VALUES.get();
+        array.copyValues(values);
+        byte[] layerBytes = LAYER_BYTES.get();
         int layers = countLayers(values);
         for (int layer = 0; layer < layers; layer++) {
-            buffer.put(encodeLayer(values, layer));
+            encodeLayer(values, layer, layerBytes);
+            buffer.put(layerBytes, 0, countLayerBytes(layer));
         }
         return oneLayerFlag + layers - 1;
     }
 
-    PalettizedArray readPacket(ByteBuffer buffer, int flag) {
-        int[] values = new int[PalettizedSection.SIZE];
+    PalettizedArray readPacket(ByteBuffer buffer, int flag, @Nullable IntFunction<Object> resolver) {
+        int[] values = VALUES.get();
+        Arrays.fill(values, 0);
+        byte[] layerBytes = LAYER_BYTES.get();
         int layers = flag - oneLayerFlag + 1;
         for (int layer = 0; layer < layers; layer++) {
-            byte[] layerBytes = new byte[countLayerBytes(layer)];
-            buffer.get(layerBytes);
-            decodeLayer(layerBytes, layer, values);
+            buffer.get(layerBytes, 0, countLayerBytes(layer));
+            decodeLayer(layerBytes, countLayerBytes(layer), layer, values);
         }
-        return new PalettizedArray(values);
+        return PalettizedArray.copyOf(values, resolver);
     }
 
     /** Returns the packet flag of the layers that the values of {@code array} need. */
     public int computeFlag(PalettizedArray array) {
-        return oneLayerFlag + countLayers(array.copyValues()) - 1;
+        int[] values = VALUES.get();
+        array.copyValues(values);
+        return oneLayerFlag + countLayers(values) - 1;
     }
 
     /** Returns layer {@code layer} of the values of {@code array}, or null when no value reaches the layer. */
     @Nullable
     public byte[] copyLayer(PalettizedArray array, int layer) {
-        int[] values = array.copyValues();
-        return layer < countLayers(values) ? encodeLayer(values, layer) : null;
+        int[] values = VALUES.get();
+        array.copyValues(values);
+        if (layer >= countLayers(values)) {
+            return null;
+        }
+        byte[] layerBytes = new byte[countLayerBytes(layer)];
+        encodeLayer(values, layer, layerBytes);
+        return layerBytes;
     }
 
     private int countLayers(int[] values) {
-        int highBits = 0;
+        int allBits = 0;
         for (int value : values) {
-            highBits |= value;
+            allBits |= value;
         }
         int layers = 1;
         int coveredBits = layerBits[0];
-        while (layers < layerBits.length && highBits >>> coveredBits != 0) {
+        while (layers < layerBits.length && allBits >>> coveredBits != 0) {
             coveredBits += layerBits[layers++];
         }
         return layers;
     }
 
-    private byte[] encodeLayer(int[] values, int layer) {
+    private void encodeLayer(int[] values, int layer, byte[] layerBytes) {
         int shift = countBitsBelow(layer);
-        byte[] layerBytes = new byte[countLayerBytes(layer)];
-        for (int i = 0; i < values.length; i++) {
-            int part = values[i] >>> shift;
-            if (layerBits[layer] == Byte.SIZE) {
-                layerBytes[i] = (byte) part;
-            } else {
-                layerBytes[i >> 1] |= (byte) ((part & 0xF) << ((i & 1) << 2));
+        int count = countLayerBytes(layer);
+        if (layerBits[layer] == Byte.SIZE) {
+            for (int i = 0; i < count; i++) {
+                layerBytes[i] = (byte) (values[i] >>> shift);
+            }
+        } else {
+            for (int i = 0; i < count; i++) {
+                layerBytes[i] = (byte) (values[2 * i] >>> shift & 0xF | (values[2 * i + 1] >>> shift & 0xF) << 4);
             }
         }
-        return layerBytes;
     }
 
-    private void decodeLayer(byte[] layerBytes, int layer, int[] values) {
+    private void decodeLayer(byte[] layerBytes, int count, int layer, int[] values) {
         int shift = countBitsBelow(layer);
-        for (int i = 0; i < values.length; i++) {
-            int part;
-            if (layerBits[layer] == Byte.SIZE) {
-                part = i < layerBytes.length ? layerBytes[i] & 0xFF : 0;
-            } else {
-                part = i >> 1 < layerBytes.length ? layerBytes[i >> 1] >> ((i & 1) << 2) & 0xF : 0;
+        if (layerBits[layer] == Byte.SIZE) {
+            for (int i = 0; i < count; i++) {
+                values[i] |= (layerBytes[i] & 0xFF) << shift;
             }
-            values[i] |= part << shift;
+        } else {
+            for (int i = 0; i < count; i++) {
+                int pair = layerBytes[i];
+                values[2 * i] |= (pair & 0xF) << shift;
+                values[2 * i + 1] |= (pair >> 4 & 0xF) << shift;
+            }
         }
     }
 

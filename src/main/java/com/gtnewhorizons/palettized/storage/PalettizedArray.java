@@ -1,238 +1,350 @@
 package com.gtnewhorizons.palettized.storage;
 
 import java.util.Arrays;
+import java.util.function.IntFunction;
 
 import javax.annotation.Nullable;
 
 /**
  * Stores a fixed number of int values as a palette of the distinct values and the palette index of each entry. Each
- * index takes the fewest bits that can address the palette, and the indices are packed into long words. Past
- * {@link Layout#MAX_PALETTE_SIZE} values, the words store the values themselves.
+ * index takes the fewest bits that can address the palette, rounded up to a power of 2, and the indices are packed into
+ * long words. Past {@link #MAX_PALETTE_SIZE} values, the words store the values themselves.
  *
  * <p>
- * Call {@link #set} from one thread at a time. Other threads may call {@link #get} without a lock, and a get() during a
- * set() that adds a value to the palette can return 0.
+ * An array with a resolver keeps the object of each palette value, such as the {@code Block} of a block ID, and
+ * {@link #getObject} returns the object without calling the resolver.
+ *
+ * <p>
+ * {@link #set} returns a larger copy when the array doesn't have room for a value. Call set() from one thread at a
+ * time,
+ * and store the array it returns where readers find the array. Other threads may read without a lock, from this array
+ * or from an array that set() replaced. A read during a set() that adds a value to the palette can return the value 0
+ * or its object.
  */
 public final class PalettizedArray {
 
-    // a reader on another thread must not see a resized layout before the writer fills the layout
-    private volatile Layout layout;
+    private static final int MAX_PALETTE_SIZE = 256;
+    private static final int MAX_LINEAR_PALETTE_SIZE = 16;
 
-    public PalettizedArray(int size, int initialValue) {
-        layout = new Layout(size, 0, new int[] { initialValue }, 1);
-    }
+    // the constructors fill the words, so the final fields publish the words to other threads
+    private final int size;
+    private final int bits;
+    private final int valuesPerWord;
+    // bits is a power of 2, so the word of an entry is index >>> wordShift, and the entry's shift in the word is
+    // (index & indexMask) << bitsShift
+    private final int wordShift;
+    private final int indexMask;
+    private final int bitsShift;
+    private final int mask;
+    private final long[] words;
+    // null where the words store the values themselves
+    @Nullable
+    private final int[] palette;
+    @Nullable
+    private final IntFunction<Object> resolver;
+    // the resolver's object of each palette value, which only the writer fills. Null without a resolver or a palette
+    @Nullable
+    private final Object[] objects;
+    private int paletteSize;
+    @Nullable
+    private PaletteIndex paletteIndex;
 
-    /** @throws IllegalArgumentException if a value is negative */
-    public PalettizedArray(int[] values) {
-        this(values.length, values[0]);
-        for (int i = 1; i < values.length; i++) {
-            set(i, values[i]);
-        }
-    }
-
-    private PalettizedArray(Layout layout) {
-        this.layout = layout;
-    }
-
-    public PalettizedArray copy() {
-        return new PalettizedArray(layout.copy());
-    }
-
-    public int[] copyValues() {
-        Layout current = layout;
-        int[] values = new int[current.size];
-        for (int i = 0; i < values.length; i++) {
-            values[i] = current.decode(current.readStored(i));
-        }
-        return values;
-    }
-
-    public int get(int index) {
-        Layout current = layout;
-        return current.decode(current.readStored(index));
+    /** @throws IllegalArgumentException if {@code size} is less than 1 */
+    public PalettizedArray(int size, int initialValue, @Nullable IntFunction<Object> resolver) {
+        this(checkSize(size), 0, new int[] { initialValue }, 1, resolver);
     }
 
     /**
-     * Sets the entry at {@code index}, and returns the entry's previous value.
+     * Returns an array of {@code values}, in two passes. The first pass collects the palette, and the second packs the
+     * entries with the final bits.
+     *
+     * @throws IllegalArgumentException if a value is negative, or {@code values} is empty
+     */
+    public static PalettizedArray copyOf(int[] values, @Nullable IntFunction<Object> resolver) {
+        checkSize(values.length);
+        PalettizedArray collector = new PalettizedArray(0, Byte.SIZE, new int[MAX_PALETTE_SIZE], 0, null);
+        boolean direct = false;
+        int allBits = 0;
+        int previous = -1;
+        for (int value : values) {
+            allBits |= value;
+            if (value != previous && !direct) {
+                direct = collector.findOrAdd(value) < 0;
+                previous = value;
+            }
+        }
+        if (allBits < 0) {
+            throw new IllegalArgumentException("A negative value among " + values.length + " (expected 0 or more)");
+        }
+        if (direct) {
+            return new PalettizedArray(values, countBitsToHold(allBits), null, 0, resolver);
+        }
+        int paletteSize = collector.paletteSize;
+        int bits = paletteSize == 1 ? 0 : countBitsToHold(paletteSize - 1);
+        return new PalettizedArray(values, bits, Arrays.copyOf(collector.palette, 1 << bits), paletteSize, resolver);
+    }
+
+    // a single-value array has 0 bits and one word that holds every entry, so a read of it doesn't branch
+    private PalettizedArray(int size, int bits, @Nullable int[] palette, int paletteSize,
+        @Nullable IntFunction<Object> resolver) {
+        this.size = size;
+        this.bits = bits;
+        this.valuesPerWord = bits == 0 ? Math.max(size, 1) : Long.SIZE / bits;
+        this.wordShift = bits == 0 ? Integer.SIZE - 1 : Integer.numberOfTrailingZeros(valuesPerWord);
+        this.indexMask = bits == 0 ? 0 : valuesPerWord - 1;
+        this.bitsShift = bits == 0 ? 0 : Integer.numberOfTrailingZeros(bits);
+        this.mask = (int) ((1L << bits) - 1);
+        this.words = new long[(size + valuesPerWord - 1) / valuesPerWord];
+        this.palette = palette;
+        this.paletteSize = paletteSize;
+        this.resolver = resolver;
+        this.objects = resolver != null && palette != null ? new Object[palette.length] : null;
+        for (int i = 0; objects != null && i < paletteSize; i++) {
+            objects[i] = resolver.apply(palette[i]);
+        }
+        if (paletteSize > MAX_LINEAR_PALETTE_SIZE) {
+            indexPalette();
+        }
+    }
+
+    // packs the values in index order, one word at a time
+    private PalettizedArray(int[] values, int bits, @Nullable int[] palette, int paletteSize,
+        @Nullable IntFunction<Object> resolver) {
+        this(values.length, bits, palette, paletteSize, resolver);
+        int value = -1;
+        int stored = 0;
+        int entry = 0;
+        for (int word = 0; word < words.length; word++) {
+            long packed = 0;
+            int end = Math.min(entry + valuesPerWord, size);
+            for (int shift = 0; entry < end; entry++, shift += bits) {
+                if (values[entry] != value) {
+                    value = values[entry];
+                    stored = findOrAdd(value);
+                }
+                packed |= (long) stored << shift;
+            }
+            words[word] = packed;
+        }
+    }
+
+    // copies the entries of source in index order, through remap where remap isn't null
+    private PalettizedArray(PalettizedArray source, int bits, @Nullable int[] palette, int paletteSize,
+        @Nullable int[] remap) {
+        this(source.size, bits, palette, paletteSize, source.resolver);
+        if (remap == null && bits == source.bits) {
+            System.arraycopy(source.words, 0, words, 0, words.length);
+            return;
+        }
+        int entry = 0;
+        for (int word = 0; word < words.length; word++) {
+            long packed = 0;
+            int end = Math.min(entry + valuesPerWord, size);
+            for (int shift = 0; entry < end; entry++, shift += bits) {
+                int stored = source.readStored(entry);
+                packed |= (long) (remap == null ? stored : remap[stored]) << shift;
+            }
+            words[word] = packed;
+        }
+    }
+
+    private static int checkSize(int size) {
+        if (size < 1) {
+            throw new IllegalArgumentException("Size " + size + " (expected 1 or more)");
+        }
+        return size;
+    }
+
+    public int get(int index) {
+        int stored = readStored(index);
+        return palette == null ? stored : palette[stored];
+    }
+
+    /**
+     * Returns the resolver's object of the value at {@code index}, or null where the resolver returns null.
+     *
+     * @throws NullPointerException if the array doesn't have a resolver
+     */
+    @Nullable
+    public Object getObject(int index) {
+        int stored = readStored(index);
+        if (objects != null) {
+            Object object = objects[stored];
+            // a reader on another thread can see an index before the writer fills the index's object
+            return object != null ? object : resolver.apply(palette[stored]);
+        }
+        return resolver.apply(palette == null ? stored : palette[stored]);
+    }
+
+    /**
+     * Sets the entry at {@code index} to {@code value}. Returns this array, or a larger copy with the change when this
+     * array doesn't have room for {@code value}.
      *
      * @throws IllegalArgumentException if {@code value} is negative
      */
-    public int set(int index, int value) {
+    public PalettizedArray set(int index, int value) {
         if (value < 0) {
             throw new IllegalArgumentException("Value " + value + " at index " + index + " (expected 0 or more)");
         }
-        Layout current = layout;
-        int stored = current.findOrAdd(value);
-        if (stored < 0) {
-            current = current.resizeFor(value);
-            layout = current;
-            stored = current.findOrAdd(value);
+        int stored = findOrAdd(value);
+        if (stored >= 0) {
+            // a single-value array has nothing to write
+            if (bits != 0) {
+                setStored(index, stored);
+            }
+            return this;
         }
-        return current.decode(current.getAndSet(index, stored));
+        PalettizedArray resized = resizeFor(value);
+        resized.setStored(index, resized.findOrAdd(value));
+        return resized;
     }
 
-    /** A {@code Layout} is the words and palette of a {@link PalettizedArray}. A resize replaces the layout. */
-    private static final class Layout {
-
-        private static final int MAX_PALETTE_SIZE = 256;
-        private static final int MAX_LINEAR_PALETTE_SIZE = 16;
-
-        private final int size;
-        private final int bits;
-        private final int valuesPerWord;
-        private final long mask;
-        private final long[] words;
-        // null where the words store the values themselves
-        @Nullable
-        private final int[] palette;
-        private int paletteSize;
-        @Nullable
-        private PaletteIndex paletteIndex;
-
-        Layout(int size, int bits, @Nullable int[] palette, int paletteSize) {
-            this.size = size;
-            this.bits = bits;
-            this.valuesPerWord = bits == 0 ? 0 : Long.SIZE / bits;
-            this.mask = (1L << bits) - 1;
-            this.words = new long[bits == 0 ? 0 : (size + valuesPerWord - 1) / valuesPerWord];
-            this.palette = palette;
-            this.paletteSize = paletteSize;
-            if (paletteSize > MAX_LINEAR_PALETTE_SIZE) {
-                indexPalette();
-            }
+    /**
+     * Sets the entry at {@code index} to the palette value whose object is {@code object}, compared by identity, and
+     * returns true. Returns false without a change when a palette of up to {@link #MAX_LINEAR_PALETTE_SIZE} values
+     * doesn't have the object, or the palette is larger.
+     */
+    public boolean trySetObject(int index, Object object) {
+        if (objects == null || paletteSize > MAX_LINEAR_PALETTE_SIZE) {
+            return false;
         }
-
-        Layout copy() {
-            Layout copied = new Layout(size, bits, palette == null ? null : palette.clone(), paletteSize);
-            System.arraycopy(words, 0, copied.words, 0, words.length);
-            return copied;
-        }
-
-        int readStored(int index) {
-            if (bits == 0) {
-                return 0;
-            }
-            int word = index / valuesPerWord;
-            int shift = (index - word * valuesPerWord) * bits;
-            return (int) (words[word] >>> shift & mask);
-        }
-
-        int decode(int stored) {
-            return palette == null ? stored : palette[stored];
-        }
-
-        int getAndSet(int index, int stored) {
-            if (bits == 0) {
-                return 0;
-            }
-            int word = index / valuesPerWord;
-            int shift = (index - word * valuesPerWord) * bits;
-            long current = words[word];
-            words[word] = current & ~(mask << shift) | (long) stored << shift;
-            return (int) (current >>> shift & mask);
-        }
-
-        /**
-         * Returns the stored form of {@code value}, or -1 when the layout doesn't have room for the value. A new value
-         * goes into the palette when the palette has room.
-         */
-        int findOrAdd(int value) {
-            if (palette == null) {
-                return value <= mask ? value : -1;
-            }
-            int found = paletteIndex != null ? paletteIndex.get(value) : findLinearly(value);
-            if (found >= 0 || paletteSize == palette.length) {
-                return found;
-            }
-            int added = paletteSize++;
-            palette[added] = value;
-            if (paletteIndex != null) {
-                paletteIndex.put(value, added);
-            } else if (paletteSize > MAX_LINEAR_PALETTE_SIZE) {
-                indexPalette();
-            }
-            return added;
-        }
-
-        private int findLinearly(int value) {
-            for (int i = 0; i < paletteSize; i++) {
-                if (palette[i] == value) {
-                    return i;
+        for (int i = 0; i < paletteSize; i++) {
+            if (objects[i] == object) {
+                if (bits != 0) {
+                    setStored(index, i);
                 }
+                return true;
             }
-            return -1;
         }
+        return false;
+    }
 
-        /**
-         * Returns a layout with the entries of this layout and room for {@code value}. Removes the palette values that
-         * the entries don't use before the palette grows.
-         */
-        Layout resizeFor(int value) {
-            if (palette == null) {
-                return copyTo(new Layout(size, countBitsToHold(value), null, 0), false);
+    public PalettizedArray copy() {
+        return new PalettizedArray(this, bits, palette == null ? null : palette.clone(), paletteSize, null);
+    }
+
+    public int[] copyValues() {
+        int[] values = new int[size];
+        copyValues(values);
+        return values;
+    }
+
+    /** Copies the values into the first {@code size} entries of {@code target}, reading one word at a time. */
+    public void copyValues(int[] target) {
+        int entry = 0;
+        for (long word : words) {
+            int end = Math.min(entry + valuesPerWord, size);
+            for (int shift = 0; entry < end; entry++, shift += bits) {
+                int stored = (int) (word >>> shift) & mask;
+                target[entry] = palette == null ? stored : palette[stored];
             }
-            Layout compacted = compact();
-            if (compacted != null) {
-                return compacted;
-            }
-            if (paletteSize < MAX_PALETTE_SIZE) {
-                int widerBits = bits + 1;
-                return copyTo(new Layout(size, widerBits, Arrays.copyOf(palette, 1 << widerBits), paletteSize), false);
-            }
-            int maxValue = value;
-            for (int i = 0; i < paletteSize; i++) {
-                maxValue = Math.max(maxValue, palette[i]);
-            }
-            return copyTo(new Layout(size, countBitsToHold(maxValue), null, 0), true);
         }
+    }
 
-        // vanilla sets a position's block and metadata in two calls. The state between the two calls stays in the
-        // palette after the second call
-        @Nullable
-        private Layout compact() {
-            if (bits == 0) {
-                return null;
+    private int readStored(int index) {
+        return (int) (words[index >>> wordShift] >>> ((index & indexMask) << bitsShift)) & mask;
+    }
+
+    private void setStored(int index, int stored) {
+        int word = index >>> wordShift;
+        int shift = (index & indexMask) << bitsShift;
+        words[word] = words[word] & ~((mask & 0xFFFFFFFFL) << shift) | (stored & 0xFFFFFFFFL) << shift;
+    }
+
+    /**
+     * Returns the stored form of {@code value}, or -1 when the array doesn't have room for the value. A new value goes
+     * into the palette when the palette has room.
+     */
+    private int findOrAdd(int value) {
+        if (palette == null) {
+            return (value & ~mask) == 0 ? value : -1;
+        }
+        int found = paletteIndex != null ? paletteIndex.get(value) : findLinearly(value);
+        if (found >= 0 || paletteSize == palette.length) {
+            return found;
+        }
+        int added = paletteSize;
+        palette[added] = value;
+        if (objects != null) {
+            objects[added] = resolver.apply(value);
+        }
+        paletteSize++;
+        if (paletteIndex != null) {
+            paletteIndex.put(value, added);
+        } else if (paletteSize > MAX_LINEAR_PALETTE_SIZE) {
+            indexPalette();
+        }
+        return added;
+    }
+
+    private int findLinearly(int value) {
+        for (int i = 0; i < paletteSize; i++) {
+            if (palette[i] == value) {
+                return i;
             }
-            boolean[] used = new boolean[paletteSize];
-            for (int i = 0; i < size; i++) {
-                used[readStored(i)] = true;
-            }
-            int[] newIndices = new int[paletteSize];
-            int[] newPalette = new int[palette.length];
-            int newSize = 0;
-            for (int i = 0; i < paletteSize; i++) {
-                if (used[i]) {
-                    newIndices[i] = newSize;
-                    newPalette[newSize++] = palette[i];
-                }
-            }
-            if (newSize == paletteSize) {
-                return null;
-            }
-            Layout compacted = new Layout(size, bits, newPalette, newSize);
-            for (int i = 0; i < size; i++) {
-                compacted.getAndSet(i, newIndices[readStored(i)]);
-            }
+        }
+        return -1;
+    }
+
+    /**
+     * Returns a copy with room for {@code value}. Removes the palette values that the entries don't use before the
+     * palette grows.
+     */
+    private PalettizedArray resizeFor(int value) {
+        if (palette == null) {
+            return new PalettizedArray(this, countBitsToHold(value), null, 0, null);
+        }
+        PalettizedArray compacted = compact();
+        if (compacted != null) {
             return compacted;
         }
-
-        private Layout copyTo(Layout target, boolean decodeValues) {
-            for (int i = 0; i < size; i++) {
-                int stored = readStored(i);
-                target.getAndSet(i, decodeValues ? decode(stored) : stored);
-            }
-            return target;
+        if (paletteSize < MAX_PALETTE_SIZE) {
+            int widerBits = bits == 0 ? 1 : bits * 2;
+            return new PalettizedArray(this, widerBits, Arrays.copyOf(palette, 1 << widerBits), paletteSize, null);
         }
-
-        private static int countBitsToHold(int value) {
-            return Math.max(1, Integer.SIZE - Integer.numberOfLeadingZeros(value));
+        int maxValue = value;
+        for (int i = 0; i < paletteSize; i++) {
+            maxValue = Math.max(maxValue, palette[i]);
         }
+        return new PalettizedArray(this, countBitsToHold(maxValue), null, 0, palette);
+    }
 
-        private void indexPalette() {
-            paletteIndex = new PaletteIndex(palette.length);
-            for (int i = 0; i < paletteSize; i++) {
-                paletteIndex.put(palette[i], i);
+    // a palette keeps a value after the last entry with the value changes, so a section that held many blocks over time
+    // has values that no entry uses. compact() drops those values before the palette grows
+    @Nullable
+    private PalettizedArray compact() {
+        if (bits == 0) {
+            return null;
+        }
+        boolean[] used = new boolean[paletteSize];
+        for (int i = 0; i < size; i++) {
+            used[readStored(i)] = true;
+        }
+        int[] remap = new int[paletteSize];
+        int[] newPalette = new int[palette.length];
+        int newSize = 0;
+        for (int i = 0; i < paletteSize; i++) {
+            if (used[i]) {
+                remap[i] = newSize;
+                newPalette[newSize++] = palette[i];
             }
+        }
+        if (newSize == paletteSize) {
+            return null;
+        }
+        return new PalettizedArray(this, bits, newPalette, newSize, remap);
+    }
+
+    // rounded up to a power of 2
+    private static int countBitsToHold(int value) {
+        int bits = Math.max(1, Integer.SIZE - Integer.numberOfLeadingZeros(value));
+        return bits == 1 ? 1 : Integer.highestOneBit(bits - 1) << 1;
+    }
+
+    private void indexPalette() {
+        paletteIndex = new PaletteIndex(palette.length);
+        for (int i = 0; i < paletteSize; i++) {
+            paletteIndex.put(palette[i], i);
         }
     }
 

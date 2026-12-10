@@ -15,6 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.falsepattern.endlessids.Hooks;
 import com.falsepattern.endlessids.mixin.helpers.SubChunkBlockHook;
+import com.gtnewhorizons.palettized.storage.BlockIds;
 import com.gtnewhorizons.palettized.storage.EndlessIdsFormat;
 import com.gtnewhorizons.palettized.storage.PalettizedArray;
 import com.gtnewhorizons.palettized.storage.PalettizedSection;
@@ -48,8 +49,8 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
 
     @Inject(method = "<init>(IZ)V", at = @At("RETURN"))
     private void palettized$replaceArrays(CallbackInfo ci) {
-        palettized$blockIds = new PalettizedArray(SIZE, 0);
-        palettized$metadata = new PalettizedArray(SIZE, 0);
+        palettized$blockIds = new PalettizedArray(SIZE, 0, BlockIds::resolveBlock);
+        palettized$metadata = new PalettizedArray(SIZE, 0, null);
         blockLSBArray = null;
         blockMetadataArray = null;
     }
@@ -80,10 +81,10 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         int blocks = 0;
         int tickingBlocks = 0;
         for (int i = 0; i < SIZE; i++) {
-            Block block = Block.getBlockById(palettized$blockIds.get(i));
-            if (block != Blocks.air) {
+            Object block = palettized$blockIds.getObject(i);
+            if (block != null && block != Blocks.air) {
                 blocks++;
-                if (block.getTickRandomly()) {
+                if (((Block) block).getTickRandomly()) {
                     tickingBlocks++;
                 }
             }
@@ -105,7 +106,8 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
      */
     @Overwrite
     public Block getBlockByExtId(int x, int y, int z) {
-        return Block.getBlockById(palettized$blockIds.get(y << 8 | z << 4 | x));
+        Object block = palettized$blockIds.getObject(y << 8 | z << 4 | x);
+        return block != null ? (Block) block : Blocks.air;
     }
 
     /**
@@ -129,8 +131,21 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
                 ++tickRefCount;
             }
         }
-        // throws, or keeps the old block, by EndlessIDs' catchUnregisteredBlocks setting
-        palettized$blockIds.set(y << 8 | z << 4 | x, Hooks.getIdFromBlockWithCheck(newBlock, oldBlock));
+        int index = y << 8 | z << 4 | x;
+        // a block that the palette already has needs no ID lookup in FML's registry
+        if (!palettized$blockIds.trySetObject(index, newBlock)) {
+            // throws, or keeps the old block, by EndlessIDs' catchUnregisteredBlocks setting
+            palettized$setBlockId(index, Hooks.getIdFromBlockWithCheck(newBlock, oldBlock));
+        }
+    }
+
+    @Unique
+    private void palettized$setBlockId(int index, int id) {
+        PalettizedArray updated = palettized$blockIds.set(index, id);
+        // a reference store costs a GC write barrier, and set() usually returns the same array
+        if (updated != palettized$blockIds) {
+            palettized$blockIds = updated;
+        }
     }
 
     /**
@@ -148,7 +163,10 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
      */
     @Overwrite
     public void setExtBlockMetadata(int x, int y, int z, int metadata) {
-        palettized$metadata.set(y << 8 | z << 4 | x, metadata & MAX_METADATA);
+        PalettizedArray updated = palettized$metadata.set(y << 8 | z << 4 | x, metadata & MAX_METADATA);
+        if (updated != palettized$metadata) {
+            palettized$metadata = updated;
+        }
     }
 
     // EndlessIDs' block access, which other mods call. Like EndlessIDs' versions, eid$setID() and eid$setMetadata()
@@ -161,7 +179,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
 
     @Override
     public void eid$setID(int x, int y, int z, int id) {
-        palettized$blockIds.set(y << 8 | z << 4 | x, id & MAX_BLOCK_ID);
+        palettized$setBlockId(y << 8 | z << 4 | x, id & MAX_BLOCK_ID);
     }
 
     @Override
