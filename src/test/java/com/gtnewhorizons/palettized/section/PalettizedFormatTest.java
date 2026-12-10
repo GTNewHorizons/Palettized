@@ -1,6 +1,5 @@
 package com.gtnewhorizons.palettized.section;
 
-import static com.gtnewhorizons.palettized.palette.TestArrays.readValues;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -25,22 +24,35 @@ class PalettizedFormatTest {
 
     private static final long SEED = 1;
 
+    /**
+     * A saved section reads back the block ID and metadata of each entry, and the counts of each palette entry. A
+     * section has as many states as the pool has values, so the pool of 257 values reaches the 16-bit layout.
+     */
     @ParameterizedTest
     @MethodSource("com.gtnewhorizons.palettized.section.TestSections#valuePools")
     void savedIntsReadBackTheSectionWritten(int distinctValues, int maxValue) {
-        int[] blockIdValues = TestSections.generateValues(SEED, distinctValues, maxValue);
-        int[] metadataValues = TestSections.generateValues(SEED, distinctValues, TestSections.MAX_METADATA);
-        PalettizedArray blockIds = PalettizedArray.copyOf(blockIdValues, null);
+        int[] blockIds = TestSections.generateValues(SEED, distinctValues, maxValue);
+        int[] metadata = TestSections.deriveMetadata(blockIds);
+        LocalStates written = new LocalStates();
+        PalettizedArray states = PalettizedArray.copyOf(TestSections.encodeStates(written, blockIds, metadata), null);
 
-        PalettizedFormat.SectionPalettes read = PalettizedFormat
-            .readInts(PalettizedFormat.writeInts(blockIds, PalettizedArray.copyOf(metadataValues, null)), null);
+        LocalStates readStates = new LocalStates();
+        PalettizedFormat.ReadStates read = PalettizedFormat
+            .readInts(PalettizedFormat.writeInts(states, written), readStates, null);
 
-        assertArrayEquals(blockIdValues, readValues(read.blockIds, PalettizedSection.SIZE));
-        assertArrayEquals(metadataValues, readValues(read.metadata, PalettizedSection.SIZE));
-        assertArrayEquals(blockIds.countPaletteValues(), read.counts);
+        assertArrayEquals(blockIds, TestSections.decodeBlockIds(readStates, read.states));
+        assertArrayEquals(metadata, TestSections.decodeMetadata(readStates, read.states));
+        if (read.states.getPaletteSize() > 0) {
+            assertArrayEquals(read.states.countPaletteValues(), read.counts);
+        } else {
+            assertEquals(
+                PalettizedSection.SIZE,
+                Arrays.stream(read.counts)
+                    .sum());
+        }
     }
 
-    /** Converting a section tag replaces EndlessIDs' block tags with palettes of the same values. */
+    /** Converting a section tag replaces EndlessIDs' block tags with a palette of the same pairs. */
     @ParameterizedTest
     @MethodSource("com.gtnewhorizons.palettized.section.TestSections#valuePools")
     void conversionKeepsTheBlocksAndTheOtherTags(int distinctValues, int maxValue) {
@@ -53,10 +65,11 @@ class PalettizedFormatTest {
 
         PalettizedFormat.convertEndlessIdsNbt(sectionTag);
 
-        PalettizedFormat.SectionPalettes read = PalettizedFormat
-            .readInts(sectionTag.getIntArray(PalettizedFormat.TAG), null);
-        assertArrayEquals(blockIds, readValues(read.blockIds, PalettizedSection.SIZE));
-        assertArrayEquals(metadata, readValues(read.metadata, PalettizedSection.SIZE));
+        LocalStates readStates = new LocalStates();
+        PalettizedArray read = PalettizedFormat
+            .readInts(sectionTag.getIntArray(PalettizedFormat.TAG), readStates, null).states;
+        assertArrayEquals(blockIds, TestSections.decodeBlockIds(readStates, read));
+        assertArrayEquals(metadata, TestSections.decodeMetadata(readStates, read));
         int[] air = new int[PalettizedSection.SIZE];
         assertArrayEquals(air, TestSections.readEndlessIdsValues(EndlessIdsFormat.BLOCK_IDS, sectionTag));
         assertArrayEquals(air, TestSections.readEndlessIdsValues(EndlessIdsFormat.METADATA, sectionTag));
@@ -77,17 +90,23 @@ class PalettizedFormatTest {
 
     @ParameterizedTest
     @MethodSource("packetCases")
-    void packetReadsBackTheValuesWritten(int distinctValues, int maxValue, ByteOrder order) {
-        int[] values = TestSections.generateValues(SEED, distinctValues, maxValue);
+    void packetReadsBackTheStatesWritten(int distinctValues, int maxValue, ByteOrder order) {
+        int[] blockIds = TestSections.generateValues(SEED, distinctValues, maxValue);
+        int[] metadata = TestSections.deriveMetadata(blockIds);
+        LocalStates written = new LocalStates();
+        PalettizedArray states = PalettizedArray.copyOf(TestSections.encodeStates(written, blockIds, metadata), null);
         ByteBuffer buffer = ByteBuffer.allocate(PalettizedFormat.MAX_SECTION_PACKET_BYTES)
             .order(order);
 
-        PalettizedFormat.writePacketArray(PalettizedArray.copyOf(values, null), buffer);
-        int written = buffer.position();
+        PalettizedFormat.writePacketStates(states, written, buffer);
+        int position = buffer.position();
         buffer.flip();
 
-        assertArrayEquals(values, readValues(PalettizedFormat.readPacketArray(buffer, null), PalettizedSection.SIZE));
-        assertEquals(written, buffer.position());
+        LocalStates readStates = new LocalStates();
+        PalettizedArray read = PalettizedFormat.readPacketStates(buffer, readStates, null);
+        assertArrayEquals(blockIds, TestSections.decodeBlockIds(readStates, read));
+        assertArrayEquals(metadata, TestSections.decodeMetadata(readStates, read));
+        assertEquals(position, buffer.position());
     }
 
     @ParameterizedTest
@@ -112,27 +131,33 @@ class PalettizedFormatTest {
         }
     }
 
-    /** An index past the palette reads as 0. */
+    /** An index past the palette reads as the state value 0. The game's state value 0 is air. */
     @Test
-    void damagedIndicesReadAsZero() {
-        final int PALETTE_VALUE = 5;
+    void damagedIndicesReadAsStateZero() {
+        final int PALETTE_BLOCK_ID = 5;
         final int BITS = 2;
         int[] words = new int[2 * PalettizedArray.countWords(PalettizedSection.SIZE, BITS)];
-        // entry 0 has index 0, and entry 1 has index 3, which is past the palette of one value
+        // entry 0 has index 0, and entry 1 has index 3, which is past the palette of one entry
         words[0] = 0b1100;
-        int[] header = { PalettizedFormat.LAYOUT_VERSION, BITS, 1, PALETTE_VALUE, 1, PalettizedSection.SIZE, 0, 1, 0 };
+        int[] header = { PalettizedFormat.LAYOUT_VERSION, BITS, 1, PALETTE_BLOCK_ID, 0, 0, 1, PalettizedSection.SIZE };
         int[] ints = Arrays.copyOf(header, header.length + words.length);
         System.arraycopy(words, 0, ints, header.length, words.length);
+        LocalStates states = new LocalStates();
+        // `BlockStates` gives air the state value 0. The test numbers air first too
+        states.getValue(0, 0);
 
-        PalettizedArray blockIds = PalettizedFormat.readInts(ints, null).blockIds;
+        PalettizedArray read = PalettizedFormat.readInts(ints, states, null).states;
 
-        assertEquals(PALETTE_VALUE, blockIds.get(0));
-        assertEquals(0, blockIds.get(1));
+        int[] blockIds = TestSections.decodeBlockIds(states, read);
+        assertEquals(PALETTE_BLOCK_ID, blockIds[0]);
+        assertEquals(0, blockIds[1]);
     }
 
     @ParameterizedTest
     @MethodSource("com.gtnewhorizons.palettized.section.TestSections#damagedPalettizedInts")
     void rejectsDamagedAndOtherLayouts(int[] damagedInts) {
-        assertThrows(IllegalArgumentException.class, () -> PalettizedFormat.readInts(damagedInts, null));
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> PalettizedFormat.readInts(damagedInts, new LocalStates(), null));
     }
 }

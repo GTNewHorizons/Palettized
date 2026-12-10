@@ -48,20 +48,68 @@ public final class TestSections {
         return values;
     }
 
+    /** Returns metadata for each block ID, so a section has as many states as distinct block IDs. */
+    public static int[] deriveMetadata(int[] blockIds) {
+        int[] metadata = new int[blockIds.length];
+        for (int i = 0; i < blockIds.length; i++) {
+            metadata[i] = blockIds[i] & MAX_METADATA;
+        }
+        return metadata;
+    }
+
+    /** Returns the state value that {@code states} gives each pair of block ID and metadata. */
+    public static int[] encodeStates(StateCodec states, int[] blockIds, int[] metadata) {
+        int[] values = new int[blockIds.length];
+        for (int i = 0; i < values.length; i++) {
+            values[i] = states.getValue(blockIds[i], metadata[i]);
+        }
+        return values;
+    }
+
+    public static int[] decodeBlockIds(StateCodec states, PalettizedArray array) {
+        int[] values = new int[PalettizedSection.SIZE];
+        array.copyValues(values);
+        for (int i = 0; i < values.length; i++) {
+            values[i] = states.getBlockId(values[i]);
+        }
+        return values;
+    }
+
+    public static int[] decodeMetadata(StateCodec states, PalettizedArray array) {
+        int[] values = new int[PalettizedSection.SIZE];
+        array.copyValues(values);
+        for (int i = 0; i < values.length; i++) {
+            values[i] = states.getMetadata(values[i]);
+        }
+        return values;
+    }
+
     /**
-     * Returns the ints of a section with generated palettes in each damaged form that {@link PalettizedFormat#readInts}
-     * rejects.
+     * Returns the ints of a section with a generated palette in each damaged form that
+     * {@link PalettizedFormat#readInts} rejects.
      */
     public static Stream<int[]> damagedPalettizedInts() {
         final long SEED = 4;
-        int[] valid = PalettizedFormat.writeInts(
-            PalettizedArray.copyOf(generateValues(SEED, 17, MAX_BLOCK_ID), null),
-            PalettizedArray.copyOf(generateValues(SEED, 3, MAX_METADATA), null));
+        final int FIRST_STORED_COUNT = 5;
+        int[] blockIds = generateValues(SEED, 17, MAX_BLOCK_ID);
+        LocalStates states = new LocalStates();
+        int[] valid = PalettizedFormat
+            .writeInts(PalettizedArray.copyOf(encodeStates(states, blockIds, deriveMetadata(blockIds)), null), states);
         int[] otherVersion = valid.clone();
         otherVersion[0] = PalettizedFormat.LAYOUT_VERSION + 1;
         int[] oddBits = valid.clone();
         oddBits[1] = 3;
-        return Stream.of(Arrays.copyOf(valid, valid.length - 1), otherVersion, oddBits, new int[0]);
+        int[] emptyPalette = valid.clone();
+        emptyPalette[2] = 0;
+        int[] storedProperties = valid.clone();
+        storedProperties[FIRST_STORED_COUNT] = 1;
+        return Stream.of(
+            Arrays.copyOf(valid, valid.length - 1),
+            otherVersion,
+            oddBits,
+            emptyPalette,
+            storedProperties,
+            new int[0]);
     }
 
     /** Returns a section tag in EndlessIDs' format. The tag also has a light array that the rewrites don't change. */
@@ -77,7 +125,7 @@ public final class TestSections {
 
     public static int[] readEndlessIdsValues(EndlessIdsFormat format, NBTTagCompound sectionTag) {
         int[] values = new int[PalettizedSection.SIZE];
-        format.readNbt(sectionTag, null)
+        format.readNbt(sectionTag)
             .copyValues(values);
         return values;
     }

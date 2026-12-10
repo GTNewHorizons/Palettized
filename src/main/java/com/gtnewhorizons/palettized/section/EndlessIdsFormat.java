@@ -3,7 +3,6 @@ package com.gtnewhorizons.palettized.section;
 import java.nio.ByteBuffer;
 import java.nio.ShortBuffer;
 import java.util.Arrays;
-import java.util.function.IntFunction;
 
 import javax.annotation.Nullable;
 
@@ -14,7 +13,8 @@ import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import com.gtnewhorizons.palettized.palette.PalettizedArray;
 
 /**
- * Reads and writes the block IDs or the metadata of a section in the arrays of EndlessIDs' saves and packets.
+ * Reads and writes the block IDs or the metadata of a section in the arrays of EndlessIDs' saves and packets. The
+ * section methods read or replace one of the two, and keep the other.
  *
  * <p>
  * Each array is a layer of 8 or 4 bits of every value, low bits first. A section has the layers up to the highest bit
@@ -28,29 +28,30 @@ import com.gtnewhorizons.palettized.palette.PalettizedArray;
  */
 public enum EndlessIdsFormat {
 
-    BLOCK_IDS(new String[] { "Blocks", "Add", "BlocksB2Hi", "BlocksB3" }, new int[] { 8, 4, 4, 8 }, "Blocks16", 0,
-        BlockIds::resolveBlock) {
+    BLOCK_IDS(new String[] { "Blocks", "Add", "BlocksB2Hi", "BlocksB3" }, new int[] { 8, 4, 4, 8 }, "Blocks16", 0) {
 
         @Override
         PalettizedArray getArray(PalettizedSection section) {
-            return section.palettized$getBlockIds();
+            return SectionStates.copyBlockIds(section.palettized$getStates());
         }
 
         @Override
         void setArray(PalettizedSection section, PalettizedArray array) {
-            section.palettized$setBlockIds(array, null);
+            PalettizedArray metadata = SectionStates.copyMetadata(section.palettized$getStates());
+            section.palettized$setStates(SectionStates.joinStates(array, metadata), null);
         }
     },
-    METADATA(new String[] { "Data", "Data1High", "Data2" }, new int[] { 4, 4, 8 }, "Data16", 1, null) {
+    METADATA(new String[] { "Data", "Data1High", "Data2" }, new int[] { 4, 4, 8 }, "Data16", 1) {
 
         @Override
         PalettizedArray getArray(PalettizedSection section) {
-            return section.palettized$getMetadata();
+            return SectionStates.copyMetadata(section.palettized$getStates());
         }
 
         @Override
         void setArray(PalettizedSection section, PalettizedArray array) {
-            section.palettized$setMetadata(array);
+            PalettizedArray blockIds = SectionStates.copyBlockIds(section.palettized$getStates());
+            section.palettized$setStates(SectionStates.joinStates(blockIds, array), null);
         }
     };
 
@@ -65,17 +66,21 @@ public enum EndlessIdsFormat {
     // NotEnoughIDs saves one array of 16-bit values under this tag
     private final String shortsTag;
     private final int oneLayerFlag;
-    // the resolver of the arrays that the section methods create
-    @Nullable
-    private final IntFunction<Object> sectionResolver;
 
-    EndlessIdsFormat(String[] layerTags, int[] layerBits, String shortsTag, int oneLayerFlag,
-        @Nullable IntFunction<Object> sectionResolver) {
+    EndlessIdsFormat(String[] layerTags, int[] layerBits, String shortsTag, int oneLayerFlag) {
         this.layerTags = layerTags;
         this.layerBits = layerBits;
         this.shortsTag = shortsTag;
         this.oneLayerFlag = oneLayerFlag;
-        this.sectionResolver = sectionResolver;
+    }
+
+    /** Reads the block IDs and the metadata of a section saved in EndlessIDs' format. */
+    public static void readSectionNbt(ExtendedBlockStorage section, NBTTagCompound sectionTag) {
+        int[] blockIds = new int[PalettizedSection.SIZE];
+        int[] metadata = new int[PalettizedSection.SIZE];
+        BLOCK_IDS.readValues(sectionTag, blockIds);
+        METADATA.readValues(sectionTag, metadata);
+        ((PalettizedSection) section).palettized$setStates(SectionStates.joinStates(blockIds, metadata), null);
     }
 
     abstract PalettizedArray getArray(PalettizedSection section);
@@ -87,7 +92,7 @@ public enum EndlessIdsFormat {
     }
 
     public void readNbt(ExtendedBlockStorage section, NBTTagCompound sectionTag) {
-        setArray((PalettizedSection) section, readNbt(sectionTag, sectionResolver));
+        setArray((PalettizedSection) section, readNbt(sectionTag));
     }
 
     public void writeChunkPacket(Chunk chunk, int sectionMask, ByteBuffer buffer) {
@@ -108,7 +113,7 @@ public enum EndlessIdsFormat {
         int flags = buffer.getInt();
         for (int i = 0; i < sections.length; i++) {
             if ((sectionMask & 1 << i) != 0 && sections[i] != null) {
-                setArray((PalettizedSection) sections[i], readPacket(buffer, flags >>> i * 2 & 0b11, sectionResolver));
+                setArray((PalettizedSection) sections[i], readPacket(buffer, flags >>> i * 2 & 0b11));
             }
         }
     }
@@ -121,11 +126,12 @@ public enum EndlessIdsFormat {
 
     public void readCubePacket(ExtendedBlockStorage section, ByteBuffer buffer) {
         int flag = buffer.get();
-        setArray((PalettizedSection) section, readPacket(buffer, flag, sectionResolver));
+        setArray((PalettizedSection) section, readPacket(buffer, flag));
     }
 
+    // each of EndlessIDs' two managers copies its part of a section. The states hold both parts
     public void copySection(ExtendedBlockStorage from, ExtendedBlockStorage to) {
-        setArray((PalettizedSection) to, getArray((PalettizedSection) from).copy());
+        PalettizedFormat.copySection(from, to);
     }
 
     void writeNbt(PalettizedArray array, NBTTagCompound sectionTag) {
@@ -139,8 +145,14 @@ public enum EndlessIdsFormat {
         }
     }
 
-    PalettizedArray readNbt(NBTTagCompound sectionTag, @Nullable IntFunction<Object> resolver) {
+    PalettizedArray readNbt(NBTTagCompound sectionTag) {
         int[] values = VALUES.get();
+        readValues(sectionTag, values);
+        return PalettizedArray.copyOf(values, null);
+    }
+
+    /** Overwrites {@code values} with the values of the section tag. */
+    void readValues(NBTTagCompound sectionTag, int[] values) {
         Arrays.fill(values, 0);
         if (sectionTag.hasKey(shortsTag)) {
             ShortBuffer shorts = ByteBuffer.wrap(sectionTag.getByteArray(shortsTag))
@@ -148,7 +160,7 @@ public enum EndlessIdsFormat {
             for (int i = 0; i < values.length && i < shorts.limit(); i++) {
                 values[i] = shorts.get(i) & 0xFFFF;
             }
-            return PalettizedArray.copyOf(values, resolver);
+            return;
         }
         for (int layer = 0; layer < layerTags.length; layer++) {
             // a missing tag is a layer that no value of the section reaches
@@ -157,7 +169,6 @@ public enum EndlessIdsFormat {
                 decodeLayer(layerBytes, Math.min(layerBytes.length, countLayerBytes(layer)), layer, values);
             }
         }
-        return PalettizedArray.copyOf(values, resolver);
     }
 
     void removeNbt(NBTTagCompound sectionTag) {
@@ -180,7 +191,7 @@ public enum EndlessIdsFormat {
         return oneLayerFlag + layers - 1;
     }
 
-    PalettizedArray readPacket(ByteBuffer buffer, int flag, @Nullable IntFunction<Object> resolver) {
+    PalettizedArray readPacket(ByteBuffer buffer, int flag) {
         int[] values = VALUES.get();
         Arrays.fill(values, 0);
         byte[] layerBytes = LAYER_BYTES.get();
@@ -189,7 +200,7 @@ public enum EndlessIdsFormat {
             buffer.get(layerBytes, 0, countLayerBytes(layer));
             decodeLayer(layerBytes, countLayerBytes(layer), layer, values);
         }
-        return PalettizedArray.copyOf(values, resolver);
+        return PalettizedArray.copyOf(values, null);
     }
 
     /** Returns the packet flag of the layers that the values of {@code array} need. */

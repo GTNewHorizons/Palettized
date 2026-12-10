@@ -13,7 +13,9 @@ import net.minecraft.world.storage.SaveHandler;
 import net.minecraft.world.storage.WorldInfo;
 
 import com.google.common.eventbus.EventBus;
+import com.gtnewhorizons.palettized.Palettized;
 import com.gtnewhorizons.palettized.Tags;
+import com.gtnewhorizons.palettized.state.BlockStates;
 
 import cpw.mods.fml.common.DummyModContainer;
 import cpw.mods.fml.common.LoadController;
@@ -62,6 +64,8 @@ public class PalettizedCoreContainer extends DummyModContainer implements WorldA
 
     @Override
     public void readData(SaveHandler handler, WorldInfo info, Map<String, NBTBase> propertyMap, NBTTagCompound tag) {
+        // in memory, a section of more than 256 states stores 16-bit state IDs while the game has up to 65536 states
+        Palettized.LOG.info("states.count states={}", BlockStates.getStateCount());
         if (SIGNATURE.equals(tag.getString(FORMAT_TAG))) {
             return;
         }

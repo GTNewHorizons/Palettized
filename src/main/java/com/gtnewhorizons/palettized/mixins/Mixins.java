@@ -9,8 +9,8 @@ import com.gtnewhorizon.gtnhmixins.builders.MixinBuilder;
 public enum Mixins implements IMixins {
 
     // spotless:off
-    SECTION_STORAGE(new MixinBuilder("Block IDs and metadata of chunk sections in palettes")
-            .addCommonMixins("minecraft.MixinExtendedBlockStorage")
+    SECTION_STORAGE(new MixinBuilder("Blocks and metadata of chunk sections in a palette of states")
+            .addCommonMixins("minecraft.MixinBlock", "minecraft.MixinChunk", "minecraft.MixinExtendedBlockStorage")
             .setApplyIf(() -> true)
             .setPhase(Phase.EARLY)),
     SECTION_DATA(new MixinBuilder("EndlessIDs' block managers read and write the palettes for direct callers")

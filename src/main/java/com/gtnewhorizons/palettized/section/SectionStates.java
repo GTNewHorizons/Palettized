@@ -1,0 +1,64 @@
+package com.gtnewhorizons.palettized.section;
+
+import java.util.function.ToIntFunction;
+
+import com.gtnewhorizons.palettized.palette.PalettizedArray;
+import com.gtnewhorizons.palettized.state.BlockState;
+import com.gtnewhorizons.palettized.state.BlockStates;
+
+/**
+ * Splits the state array of a section into an array of block IDs and an array of metadata, and joins the two into a
+ * state array. EndlessIDs' arrays, packets and saves keep the two apart.
+ */
+public final class SectionStates {
+
+    private SectionStates() {}
+
+    public static PalettizedArray copyBlockIds(PalettizedArray states) {
+        return copyComponent(states, BlockState::getBlockId);
+    }
+
+    public static PalettizedArray copyMetadata(PalettizedArray states) {
+        return copyComponent(states, BlockState::getMetadata);
+    }
+
+    public static PalettizedArray joinStates(PalettizedArray blockIds, PalettizedArray metadata) {
+        int[] blockIdValues = new int[PalettizedSection.SIZE];
+        int[] metadataValues = new int[PalettizedSection.SIZE];
+        blockIds.copyValues(blockIdValues);
+        metadata.copyValues(metadataValues);
+        return joinStates(blockIdValues, metadataValues);
+    }
+
+    /** Overwrites {@code blockIds} with the state IDs. */
+    static PalettizedArray joinStates(int[] blockIds, int[] metadata) {
+        int previousBlockId = -1;
+        int previousMetadata = -1;
+        int stateId = 0;
+        for (int i = 0; i < blockIds.length; i++) {
+            if (blockIds[i] != previousBlockId || metadata[i] != previousMetadata) {
+                previousBlockId = blockIds[i];
+                previousMetadata = metadata[i];
+                stateId = BlockStates.getState(previousBlockId, previousMetadata)
+                    .getId();
+            }
+            blockIds[i] = stateId;
+        }
+        return PalettizedArray.copyOf(blockIds, BlockStates::getStateById);
+    }
+
+    private static PalettizedArray copyComponent(PalettizedArray states, ToIntFunction<BlockState> component) {
+        int[] values = new int[PalettizedSection.SIZE];
+        states.copyValues(values);
+        int previousStateId = -1;
+        int previousValue = 0;
+        for (int i = 0; i < values.length; i++) {
+            if (values[i] != previousStateId) {
+                previousStateId = values[i];
+                previousValue = component.applyAsInt(BlockStates.getStateById(previousStateId));
+            }
+            values[i] = previousValue;
+        }
+        return PalettizedArray.copyOf(values, null);
+    }
+}

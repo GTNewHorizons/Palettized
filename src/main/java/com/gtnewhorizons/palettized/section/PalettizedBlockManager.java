@@ -17,8 +17,8 @@ import com.gtnewhorizons.palettized.Palettized;
 import com.gtnewhorizons.palettized.Tags;
 
 /**
- * Saves and sends the block ID and metadata palettes of sections in {@link PalettizedFormat}, in place of EndlessIDs'
- * block ID and metadata managers. A section saved in EndlessIDs' format loads through {@link EndlessIdsFormat}.
+ * Saves and sends the state palettes of sections in {@link PalettizedFormat}, in place of EndlessIDs' block ID and
+ * metadata managers. A section saved in EndlessIDs' format loads through {@link EndlessIdsFormat}.
  */
 public final class PalettizedBlockManager implements DataManager.SubChunkDataManager, DataManager.PacketDataManager,
     DataManager.CubicPacketDataManager, DataManager.BlockPacketDataManager {
@@ -78,8 +78,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
             PalettizedFormat.readNbt(chunk, section, sectionTag);
             return;
         }
-        EndlessIdsFormat.BLOCK_IDS.readNbt(section, sectionTag);
-        EndlessIdsFormat.METADATA.readNbt(section, sectionTag);
+        EndlessIdsFormat.readSectionNbt(section, sectionTag);
     }
 
     @Override

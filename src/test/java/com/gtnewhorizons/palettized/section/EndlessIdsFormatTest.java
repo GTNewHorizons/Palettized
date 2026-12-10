@@ -50,7 +50,7 @@ class EndlessIdsFormatTest {
 
         format.writeNbt(PalettizedArray.copyOf(values, null), sectionTag);
 
-        assertArrayEquals(values, readValues(format.readNbt(sectionTag, null), PalettizedSection.SIZE));
+        assertArrayEquals(values, readValues(format.readNbt(sectionTag), PalettizedSection.SIZE));
     }
 
     @ParameterizedTest
@@ -64,7 +64,7 @@ class EndlessIdsFormatTest {
         int written = buffer.position();
         buffer.flip();
 
-        assertArrayEquals(values, readValues(format.readPacket(buffer, flag, null), PalettizedSection.SIZE));
+        assertArrayEquals(values, readValues(format.readPacket(buffer, flag), PalettizedSection.SIZE));
         assertEquals(written, buffer.position());
     }
 
@@ -98,15 +98,15 @@ class EndlessIdsFormatTest {
 
         assertEquals(
             0x123456,
-            EndlessIdsFormat.BLOCK_IDS.readNbt(sectionTag, null)
+            EndlessIdsFormat.BLOCK_IDS.readNbt(sectionTag)
                 .get(INDEX));
         assertEquals(
             0x789A,
-            EndlessIdsFormat.METADATA.readNbt(sectionTag, null)
+            EndlessIdsFormat.METADATA.readNbt(sectionTag)
                 .get(INDEX));
         assertEquals(
             0,
-            EndlessIdsFormat.BLOCK_IDS.readNbt(sectionTag, null)
+            EndlessIdsFormat.BLOCK_IDS.readNbt(sectionTag)
                 .get(0));
     }
 
