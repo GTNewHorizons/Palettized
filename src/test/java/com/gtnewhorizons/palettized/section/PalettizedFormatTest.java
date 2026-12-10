@@ -9,9 +9,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
-import java.util.Objects;
-import java.util.Random;
 import java.util.stream.Stream;
+
+import net.minecraft.nbt.NBTTagCompound;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -25,22 +25,11 @@ class PalettizedFormatTest {
 
     private static final long SEED = 1;
 
-    /**
-     * Returns pools of distinct values at the sizes where the bits change, and past a full palette. Each pool of two or
-     * more values has 0 and {@code maxValue}.
-     */
-    static Stream<Arguments> valuePools() {
-        final int BLOCK_ID_MAX = 0xFFFFFF;
-        return Stream.of(1, 2, 3, 4, 5, 16, 17, 256, 257, 1000)
-            .flatMap(count -> Stream.of(Arguments.of(count, 0xFFF), Arguments.of(count, BLOCK_ID_MAX)));
-    }
-
     @ParameterizedTest
-    @MethodSource("valuePools")
+    @MethodSource("com.gtnewhorizons.palettized.section.TestSections#valuePools")
     void savedIntsReadBackTheSectionWritten(int distinctValues, int maxValue) {
-        final int MAX_METADATA = 0xFFFF;
-        int[] blockIdValues = generateValues(distinctValues, maxValue);
-        int[] metadataValues = generateValues(distinctValues, MAX_METADATA);
+        int[] blockIdValues = TestSections.generateValues(SEED, distinctValues, maxValue);
+        int[] metadataValues = TestSections.generateValues(SEED, distinctValues, TestSections.MAX_METADATA);
         PalettizedArray blockIds = PalettizedArray.copyOf(blockIdValues, null);
 
         PalettizedFormat.SectionPalettes read = PalettizedFormat
@@ -51,20 +40,45 @@ class PalettizedFormatTest {
         assertArrayEquals(blockIds.countPaletteValues(), read.counts);
     }
 
+    /** Converting a section tag replaces EndlessIDs' block tags with palettes of the same values. */
+    @ParameterizedTest
+    @MethodSource("com.gtnewhorizons.palettized.section.TestSections#valuePools")
+    void conversionKeepsTheBlocksAndTheOtherTags(int distinctValues, int maxValue) {
+        final int SECTION_Y = 3;
+        int[] blockIds = TestSections.generateValues(SEED, distinctValues, maxValue);
+        int[] metadata = TestSections.generateValues(SEED, distinctValues, TestSections.MAX_METADATA);
+        NBTTagCompound sectionTag = TestSections.createEndlessIdsSection(SECTION_Y, blockIds, metadata);
+        byte[] light = sectionTag.getByteArray("BlockLight")
+            .clone();
+
+        PalettizedFormat.convertEndlessIdsNbt(sectionTag);
+
+        PalettizedFormat.SectionPalettes read = PalettizedFormat
+            .readInts(sectionTag.getIntArray(PalettizedFormat.TAG), null);
+        assertArrayEquals(blockIds, readValues(read.blockIds, PalettizedSection.SIZE));
+        assertArrayEquals(metadata, readValues(read.metadata, PalettizedSection.SIZE));
+        int[] air = new int[PalettizedSection.SIZE];
+        assertArrayEquals(air, TestSections.readEndlessIdsValues(EndlessIdsFormat.BLOCK_IDS, sectionTag));
+        assertArrayEquals(air, TestSections.readEndlessIdsValues(EndlessIdsFormat.METADATA, sectionTag));
+        assertEquals(SECTION_Y, sectionTag.getByte("Y"));
+        assertArrayEquals(light, sectionTag.getByteArray("BlockLight"));
+    }
+
     /**
      * Returns each value pool once in each byte order. {@link PalettizedArray#putWordHalves} writes in the byte order
      * of the buffer.
      */
     static Stream<Arguments> packetCases() {
-        return valuePools().flatMap(
-            pool -> Stream.of(ByteOrder.BIG_ENDIAN, ByteOrder.LITTLE_ENDIAN)
-                .map(order -> Arguments.of(pool.get()[0], pool.get()[1], order)));
+        return TestSections.valuePools()
+            .flatMap(
+                pool -> Stream.of(ByteOrder.BIG_ENDIAN, ByteOrder.LITTLE_ENDIAN)
+                    .map(order -> Arguments.of(pool.get()[0], pool.get()[1], order)));
     }
 
     @ParameterizedTest
     @MethodSource("packetCases")
     void packetReadsBackTheValuesWritten(int distinctValues, int maxValue, ByteOrder order) {
-        int[] values = generateValues(distinctValues, maxValue);
+        int[] values = TestSections.generateValues(SEED, distinctValues, maxValue);
         ByteBuffer buffer = ByteBuffer.allocate(PalettizedFormat.MAX_SECTION_PACKET_BYTES)
             .order(order);
 
@@ -77,9 +91,9 @@ class PalettizedFormatTest {
     }
 
     @ParameterizedTest
-    @MethodSource("valuePools")
+    @MethodSource("com.gtnewhorizons.palettized.section.TestSections#valuePools")
     void paletteCountsAreTheEntriesOfEachValue(int distinctValues, int maxValue) {
-        int[] values = generateValues(distinctValues, maxValue);
+        int[] values = TestSections.generateValues(SEED, distinctValues, maxValue);
         PalettizedArray array = PalettizedArray.copyOf(values, null);
 
         int[] palette = array.copyPalette();
@@ -116,36 +130,9 @@ class PalettizedFormatTest {
         assertEquals(0, blockIds.get(1));
     }
 
-    @Test
-    void rejectsDamagedAndOtherLayouts() {
-        int[] valid = PalettizedFormat.writeInts(
-            PalettizedArray.copyOf(generateValues(3, 0xFFF), null),
-            PalettizedArray.copyOf(generateValues(1, 0), null));
-        int[] truncated = Arrays.copyOf(valid, valid.length - 1);
-        int[] otherVersion = valid.clone();
-        otherVersion[0] = PalettizedFormat.LAYOUT_VERSION + 1;
-        int[] oddBits = valid.clone();
-        oddBits[1] = 3;
-
-        assertThrows(IllegalArgumentException.class, () -> PalettizedFormat.readInts(truncated, null));
-        assertThrows(IllegalArgumentException.class, () -> PalettizedFormat.readInts(otherVersion, null));
-        assertThrows(IllegalArgumentException.class, () -> PalettizedFormat.readInts(oddBits, null));
-        assertThrows(IllegalArgumentException.class, () -> PalettizedFormat.readInts(new int[0], null));
-    }
-
-    private static int[] generateValues(int distinctValues, int maxValue) {
-        Random random = new Random(SEED + Objects.hash(distinctValues, maxValue));
-        int[] pool = new int[distinctValues];
-        pool[0] = maxValue;
-        for (int i = 1; i < distinctValues; i++) {
-            pool[i] = i == 1 ? 0 : random.nextInt(maxValue);
-        }
-        int[] values = new int[PalettizedSection.SIZE];
-        for (int i = 0; i < values.length; i++) {
-            values[i] = pool[random.nextInt(pool.length)];
-        }
-        values[0] = pool[0];
-        values[1] = pool[pool.length - 1];
-        return values;
+    @ParameterizedTest
+    @MethodSource("com.gtnewhorizons.palettized.section.TestSections#damagedPalettizedInts")
+    void rejectsDamagedAndOtherLayouts(int[] damagedInts) {
+        assertThrows(IllegalArgumentException.class, () -> PalettizedFormat.readInts(damagedInts, null));
     }
 }

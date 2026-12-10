@@ -10,7 +10,10 @@ import com.gtnewhorizons.palettized.mixins.Mixins;
 
 import cpw.mods.fml.relauncher.IFMLLoadingPlugin;
 
-/** Loads the mixins of Palettized into vanilla and EndlessIDs before their classes load. */
+/**
+ * Loads the mixins of Palettized into vanilla and EndlessIDs before their classes load, and adds
+ * {@link com.gtnewhorizons.palettized.world.PalettizedCoreContainer}.
+ */
 @IFMLLoadingPlugin.MCVersion("1.7.10")
 @IFMLLoadingPlugin.TransformerExclusions({ "com.gtnewhorizons.palettized.core" })
 public class PalettizedCore implements IFMLLoadingPlugin, IEarlyMixinLoader {
@@ -30,9 +33,12 @@ public class PalettizedCore implements IFMLLoadingPlugin, IEarlyMixinLoader {
         return null;
     }
 
+    // FML calls getModContainerClass() before FMLDeobfTweaker registers the transformer that remaps Minecraft class
+    // names. A class literal here would load the container before that transformer, and the transformer exclusion of
+    // this package would skip the container too
     @Override
     public String getModContainerClass() {
-        return null;
+        return "com.gtnewhorizons.palettized.world.PalettizedCoreContainer";
     }
 
     @Override

@@ -160,6 +160,13 @@ public enum EndlessIdsFormat {
         return PalettizedArray.copyOf(values, resolver);
     }
 
+    void removeNbt(NBTTagCompound sectionTag) {
+        for (String layerTag : layerTags) {
+            sectionTag.removeTag(layerTag);
+        }
+        sectionTag.removeTag(shortsTag);
+    }
+
     /** Writes the layers that the values need, and returns the packet flag of the layers. */
     int writePacket(PalettizedArray array, ByteBuffer buffer) {
         int[] values = VALUES.get();

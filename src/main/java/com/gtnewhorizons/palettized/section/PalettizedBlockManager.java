@@ -43,13 +43,16 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
     @Nullable
     @Override
     public String newInstallDescription() {
-        return "Palettized stores the block IDs and metadata of sections as palettes. A section saved in EndlessIDs' "
-            + "format converts when its chunk loads.";
+        // ChunkAPI's dialog centers each line without a wrap
+        return "This world will be converted to the Palettized Mod format.\n"
+            + "Every chunk is converted when the world loads. It may take a while";
     }
 
     @Override
     public String uninstallMessage() {
-        return "Palettized removed. The blocks of the chunks that Palettized saved are lost.";
+        // ChunkAPI's dialog centers each line without a wrap
+        return "This world was saved in the Palettized Mod format.\n"
+            + "If this world is loaded without Palettized installed, chunk data will be lost.";
     }
 
     @Nullable

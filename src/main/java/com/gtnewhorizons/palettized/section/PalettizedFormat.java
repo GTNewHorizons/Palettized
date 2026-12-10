@@ -72,6 +72,15 @@ public final class PalettizedFormat {
         }
     }
 
+    /** Rewrites a section tag in EndlessIDs' format into palettes. The section's other tags stay as they are. */
+    public static void convertEndlessIdsNbt(NBTTagCompound sectionTag) {
+        PalettizedArray blockIds = EndlessIdsFormat.BLOCK_IDS.readNbt(sectionTag, null);
+        PalettizedArray metadata = EndlessIdsFormat.METADATA.readNbt(sectionTag, null);
+        EndlessIdsFormat.BLOCK_IDS.removeNbt(sectionTag);
+        EndlessIdsFormat.METADATA.removeNbt(sectionTag);
+        sectionTag.setIntArray(TAG, writeInts(blockIds, metadata));
+    }
+
     public static void copySection(ExtendedBlockStorage from, ExtendedBlockStorage to) {
         PalettizedSection source = (PalettizedSection) from;
         PalettizedSection target = (PalettizedSection) to;
