@@ -34,6 +34,12 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     private static final int MAX_BLOCK_ID = 0xFFFFFF;
     @Unique
     private static final int MAX_METADATA = 0xFFFF;
+    // an array of one value never changes, because set() returns a copy for any other value, so every new section
+    // shares these until its first block or a load replaces them
+    @Unique
+    private static final PalettizedArray palettized$AIR = new PalettizedArray(SIZE, 0, BlockIds::resolveBlock);
+    @Unique
+    private static final PalettizedArray palettized$NO_METADATA = new PalettizedArray(SIZE, 0, null);
 
     @Shadow
     private int blockRefCount;
@@ -51,8 +57,8 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
 
     @Inject(method = "<init>(IZ)V", at = @At("RETURN"))
     private void palettized$replaceArrays(CallbackInfo ci) {
-        palettized$blockIds = new PalettizedArray(SIZE, 0, BlockIds::resolveBlock);
-        palettized$metadata = new PalettizedArray(SIZE, 0, null);
+        palettized$blockIds = palettized$AIR;
+        palettized$metadata = palettized$NO_METADATA;
         blockLSBArray = null;
         blockMetadataArray = null;
     }

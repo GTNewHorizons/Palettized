@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.Random;
@@ -50,11 +51,19 @@ class PalettizedFormatTest {
         assertArrayEquals(blockIds.countPaletteValues(), read.counts);
     }
 
+    /** Returns each value pool in both byte orders, since a packet's words go in the buffer's order. */
+    static Stream<Arguments> packetCases() {
+        return valuePools().flatMap(
+            pool -> Stream.of(ByteOrder.BIG_ENDIAN, ByteOrder.LITTLE_ENDIAN)
+                .map(order -> Arguments.of(pool.get()[0], pool.get()[1], order)));
+    }
+
     @ParameterizedTest
-    @MethodSource("valuePools")
-    void packetReadsBackTheValuesWritten(int distinctValues, int maxValue) {
+    @MethodSource("packetCases")
+    void packetReadsBackTheValuesWritten(int distinctValues, int maxValue, ByteOrder order) {
         int[] values = generateValues(distinctValues, maxValue);
-        ByteBuffer buffer = ByteBuffer.allocate(PalettizedFormat.MAX_SECTION_PACKET_BYTES);
+        ByteBuffer buffer = ByteBuffer.allocate(PalettizedFormat.MAX_SECTION_PACKET_BYTES)
+            .order(order);
 
         PalettizedFormat.writePacketArray(PalettizedArray.copyOf(values, null), buffer);
         int written = buffer.position();

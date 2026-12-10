@@ -1,5 +1,7 @@
 package com.gtnewhorizons.palettized.palette;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.function.IntFunction;
 
@@ -302,6 +304,18 @@ public final class PalettizedArray {
             halves[2 * word + 1] = (int) (words[word] >>> Integer.SIZE);
         }
         return halves;
+    }
+
+    /** Puts the ints of {@link #copyWordHalves} into {@code buffer}, in the buffer's byte order. */
+    public void putWordHalves(ByteBuffer buffer) {
+        if (bits == 0) {
+            return;
+        }
+        // a big-endian long puts its high half first
+        boolean bigEndian = buffer.order() == ByteOrder.BIG_ENDIAN;
+        for (long word : words) {
+            buffer.putLong(bigEndian ? Long.rotateLeft(word, Integer.SIZE) : word);
+        }
     }
 
     /**

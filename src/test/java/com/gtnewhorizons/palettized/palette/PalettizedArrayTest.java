@@ -3,6 +3,8 @@ package com.gtnewhorizons.palettized.palette;
 import static com.gtnewhorizons.palettized.palette.TestArrays.readValues;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
@@ -141,6 +143,22 @@ class PalettizedArrayTest {
             assertEquals(expected[i], array.get(i));
             assertEquals(Integer.valueOf(expected[i]), array.getObject(i));
         }
+    }
+
+    /** New sections share one array of one value, so no write may change the array. */
+    @Test
+    void singleValueArrayNeverChanges() {
+        final int OTHER_VALUE = 7;
+        PalettizedArray array = new PalettizedArray(SECTION_SIZE, 0, Integer::valueOf);
+
+        PalettizedArray changed = array.set(1, OTHER_VALUE);
+        array.set(2, 0);
+        array.trySetObject(3, array.getObject(0));
+        boolean otherObjectSet = array.trySetObject(4, Integer.valueOf(OTHER_VALUE));
+
+        assertNotSame(array, changed);
+        assertFalse(otherObjectSet);
+        assertArrayEquals(new int[SECTION_SIZE], readValues(array, SECTION_SIZE));
     }
 
     private static int[] pickDistinct(Random random, int count, int maxValue) {

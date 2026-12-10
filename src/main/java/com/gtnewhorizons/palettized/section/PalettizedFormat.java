@@ -183,10 +183,7 @@ public final class PalettizedFormat {
     static void writePacketArray(PalettizedArray array, ByteBuffer buffer) {
         buffer.put((byte) array.getBits());
         writeVarInts(array.copyPalette(), buffer);
-        int[] halves = array.copyWordHalves();
-        buffer.asIntBuffer()
-            .put(halves);
-        buffer.position(buffer.position() + halves.length * Integer.BYTES);
+        array.putWordHalves(buffer);
     }
 
     static PalettizedArray readPacketArray(ByteBuffer buffer, @Nullable IntFunction<Object> resolver) {
