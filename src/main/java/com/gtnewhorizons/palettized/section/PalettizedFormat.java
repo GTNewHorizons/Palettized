@@ -29,8 +29,8 @@ import com.gtnewhorizons.palettized.palette.PalettizedArray;
  * named tags would repeat its tag names in every section, and the names cost bytes after zlib.
  *
  * <p>
- * A packet holds the block IDs and metadata of each section, without counts. In a packet, the bits are a byte, the
- * palette a VarInt length and VarInts, and the words ints.
+ * A packet has the block IDs and metadata of each section. The client counts the blocks of a section when the packet
+ * arrives. In a packet, the bits are a byte, the palette is a VarInt length and VarInts, and the words are ints.
  */
 public final class PalettizedFormat {
 

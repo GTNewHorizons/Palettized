@@ -164,8 +164,8 @@ public final class PalettizedArray {
         }
     }
 
-    // copies the entries of source in index order, through remap where remap isn't null, and marks each index of
-    // source that an entry holds where used isn't null
+    // copies the entries of `source` in index order, and maps each index through `remap` when `remap` isn't null.
+    // When `used` isn't null, the constructor sets `used[i]` for each index `i` that an entry of `source` has
     private PalettizedArray(PalettizedArray source, int bits, @Nullable int[] palette, int paletteSize,
         @Nullable int[] remap, @Nullable boolean[] used) {
         this(source.size, bits, palette, paletteSize, source.resolver);
@@ -310,12 +310,12 @@ public final class PalettizedArray {
         return halves;
     }
 
-    /** Puts the ints of {@link #copyWordHalves} into {@code buffer}, in the buffer's byte order. */
+    /** Puts the ints of {@link #copyWordHalves} into {@code buffer} in the byte order of {@code buffer}. */
     public void putWordHalves(ByteBuffer buffer) {
         if (bits == 0) {
             return;
         }
-        // a big-endian long puts its high half first
+        // putLong() into a big-endian buffer writes the high half first. Rotate the halves to put the low half first
         boolean bigEndian = buffer.order() == ByteOrder.BIG_ENDIAN;
         for (long word : words) {
             buffer.putLong(bigEndian ? Long.rotateLeft(word, Integer.SIZE) : word);
@@ -398,15 +398,14 @@ public final class PalettizedArray {
     }
 
     /**
-     * Returns a copy with room for {@code value}. The copy that grows the array marks the palette values in use, and
-     * when the entries don't use them all, a copy without the unused values takes its place.
+     * Returns a copy with room for {@code value}. When the entries don't use every palette value, the copy drops the
+     * unused values and has the same bits. Otherwise the copy has more bits.
      */
     private PalettizedArray resizeFor(int value) {
         if (palette == null) {
             return new PalettizedArray(this, countBitsToHold(value), null, 0, null, null);
         }
-        // the palette is full, so every index of an entry is in the palette
-        boolean[] used = new boolean[paletteSize];
+        boolean[] used = new boolean[palette.length];
         PalettizedArray grown;
         if (paletteSize < MAX_PALETTE_SIZE) {
             int widerBits = bits == 0 ? 1 : bits * 2;
@@ -428,12 +427,13 @@ public final class PalettizedArray {
         return compacted != null ? compacted : grown;
     }
 
-    // a palette keeps a value after the last entry with the value changes, so a section that held many blocks over time
-    // has values that no entry uses. Dropping them makes room without growing the palette. Returns null when the
-    // entries use every value
+    /**
+     * Returns a copy without the palette values whose {@code used} flag is false, or null when every flag is true. A
+     * {@link #set} that overwrites the last entry of a value leaves the value in the palette.
+     */
     @Nullable
     private PalettizedArray compact(boolean[] used) {
-        int[] remap = new int[paletteSize];
+        int[] remap = new int[palette.length];
         int[] newPalette = new int[palette.length];
         int newSize = 0;
         for (int i = 0; i < paletteSize; i++) {
@@ -485,9 +485,8 @@ public final class PalettizedArray {
         System.arraycopy(indexCounts, 0, counts, 0, Math.min(paletteSize, indexCounts.length));
     }
 
-    // counts the entries of each palette index in whole words: a word XOR 16 copies of the index has a zero nibble
-    // where
-    // an entry has the index, and Long.bitCount counts the zero nibbles. Unused fields of the last word hold index 0
+    // a word XOR 16 copies of an index has a zero nibble at each entry with the index. Long.bitCount() counts the zero
+    // nibbles
     private void countNibbles(int[] counts) {
         final long ONE_PER_NIBBLE = 0x1111111111111111L;
         for (int index = 0; index < paletteSize; index++) {
@@ -501,6 +500,7 @@ public final class PalettizedArray {
             }
             counts[index] = count;
         }
+        // the unused fields of the last word are index 0
         counts[0] -= words.length * valuesPerWord - size;
     }
 
@@ -510,7 +510,8 @@ public final class PalettizedArray {
             int end = Math.min(entry + valuesPerWord, size);
             for (int shift = 0; entry < end; entry++, shift += bits) {
                 int stored = (int) (word >>> shift) & mask;
-                // an index past the palette is a value 0 from a damaged save, which the palette doesn't count
+                // a damaged save can have an index past the palette. The entry reads as the value 0, and
+                // countEntries() skips the entry
                 if (stored < paletteSize) {
                     counts[stored]++;
                 }

@@ -34,8 +34,8 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     private static final int MAX_BLOCK_ID = 0xFFFFFF;
     @Unique
     private static final int MAX_METADATA = 0xFFFF;
-    // an array of one value never changes, because set() returns a copy for any other value, so every new section
-    // shares these until its first block or a load replaces them
+    // set() returns a copy for a value that a one-value array doesn't have, so a one-value array doesn't change. New
+    // sections share these two arrays until a set() of another value or a load replaces the section's array
     @Unique
     private static final PalettizedArray palettized$AIR = new PalettizedArray(SIZE, 0, BlockIds::resolveBlock);
     @Unique

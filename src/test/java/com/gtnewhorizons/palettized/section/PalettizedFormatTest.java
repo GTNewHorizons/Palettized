@@ -51,7 +51,10 @@ class PalettizedFormatTest {
         assertArrayEquals(blockIds.countPaletteValues(), read.counts);
     }
 
-    /** Returns each value pool in both byte orders, since a packet's words go in the buffer's order. */
+    /**
+     * Returns each value pool once in each byte order. {@link PalettizedArray#putWordHalves} writes in the byte order
+     * of the buffer.
+     */
     static Stream<Arguments> packetCases() {
         return valuePools().flatMap(
             pool -> Stream.of(ByteOrder.BIG_ENDIAN, ByteOrder.LITTLE_ENDIAN)

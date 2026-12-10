@@ -3,8 +3,6 @@ package com.gtnewhorizons.palettized.palette;
 import static com.gtnewhorizons.palettized.palette.TestArrays.readValues;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
@@ -145,19 +143,23 @@ class PalettizedArrayTest {
         }
     }
 
-    /** New sections share one array of one value, so no write may change the array. */
+    /**
+     * {@link PalettizedArray#set} of the value of a one-value array returns the array, and set() of another value
+     * returns a copy. {@link PalettizedArray#trySetObject} returns true for the object of the value alone. The entries
+     * stay 0.
+     */
     @Test
     void singleValueArrayNeverChanges() {
-        final int OTHER_VALUE = 7;
+        final int MAX_VALUE = 16;
+        Random random = new Random(SEED);
         PalettizedArray array = new PalettizedArray(SECTION_SIZE, 0, Integer::valueOf);
 
-        PalettizedArray changed = array.set(1, OTHER_VALUE);
-        array.set(2, 0);
-        array.trySetObject(3, array.getObject(0));
-        boolean otherObjectSet = array.trySetObject(4, Integer.valueOf(OTHER_VALUE));
-
-        assertNotSame(array, changed);
-        assertFalse(otherObjectSet);
+        for (int value = 0; value < MAX_VALUE; value++) {
+            for (int index : new int[] { 0, SECTION_SIZE - 1, random.nextInt(SECTION_SIZE) }) {
+                assertEquals(value == 0, array.set(index, value) == array);
+                assertEquals(value == 0, array.trySetObject(index, Integer.valueOf(value)));
+            }
+        }
         assertArrayEquals(new int[SECTION_SIZE], readValues(array, SECTION_SIZE));
     }
 
