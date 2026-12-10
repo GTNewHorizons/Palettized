@@ -320,18 +320,10 @@ public final class PalettizedArray {
         }
         if (bits <= 2) {
             countByBitCount(counts);
-            return counts;
-        }
-        int entry = 0;
-        for (long word : words) {
-            int end = Math.min(entry + valuesPerWord, size);
-            for (int shift = 0; entry < end; entry++, shift += bits) {
-                int stored = (int) (word >>> shift) & mask;
-                // an index past the palette is a value 0 from a damaged save, which the palette doesn't count
-                if (stored < paletteSize) {
-                    counts[stored]++;
-                }
-            }
+        } else if (bits == 4) {
+            countNibbles(counts);
+        } else {
+            countEntries(counts);
         }
         return counts;
     }
@@ -471,6 +463,39 @@ public final class PalettizedArray {
         }
         // an index past the palette is a value 0 from a damaged save, which the palette doesn't count
         System.arraycopy(indexCounts, 0, counts, 0, Math.min(paletteSize, indexCounts.length));
+    }
+
+    // counts the entries of each palette index in whole words: a word XOR 16 copies of the index has a zero nibble
+    // where
+    // an entry has the index, and Long.bitCount counts the zero nibbles. Unused fields of the last word hold index 0
+    private void countNibbles(int[] counts) {
+        final long ONE_PER_NIBBLE = 0x1111111111111111L;
+        for (int index = 0; index < paletteSize; index++) {
+            long pattern = index * ONE_PER_NIBBLE;
+            int count = 0;
+            for (long word : words) {
+                long differences = word ^ pattern;
+                differences |= differences >>> 1;
+                differences |= differences >>> 2;
+                count += Long.bitCount(~differences & ONE_PER_NIBBLE);
+            }
+            counts[index] = count;
+        }
+        counts[0] -= words.length * valuesPerWord - size;
+    }
+
+    private void countEntries(int[] counts) {
+        int entry = 0;
+        for (long word : words) {
+            int end = Math.min(entry + valuesPerWord, size);
+            for (int shift = 0; entry < end; entry++, shift += bits) {
+                int stored = (int) (word >>> shift) & mask;
+                // an index past the palette is a value 0 from a damaged save, which the palette doesn't count
+                if (stored < paletteSize) {
+                    counts[stored]++;
+                }
+            }
+        }
     }
 
     /** Maps each palette value to the value's palette index in an open-addressing hash table. */

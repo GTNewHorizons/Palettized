@@ -29,8 +29,8 @@ import com.gtnewhorizons.palettized.palette.PalettizedArray;
  * named tags would repeat its tag names in every section, and the names cost bytes after zlib.
  *
  * <p>
- * A packet holds the parts of each section in another order: block IDs, metadata, then counts. In a packet, the bits
- * are a byte, the palette and counts a VarInt length and VarInts, and the words ints.
+ * A packet holds the block IDs and metadata of each section, without counts. In a packet, the bits are a byte, the
+ * palette a VarInt length and VarInts, and the words ints.
  */
 public final class PalettizedFormat {
 
@@ -38,12 +38,10 @@ public final class PalettizedFormat {
     public static final int LAYOUT_VERSION = 1;
 
     // the parts of a section's packet at their largest. Block IDs reach 32 bits and metadata 16, and both then have no
-    // palette. A VarInt of a value up to 2^32 takes 5 bytes, and one up to 4096 takes 2
+    // palette. A VarInt of a value up to 2^32 takes 5 bytes
     private static final int MAX_BLOCK_ID_PACKET_BYTES = 1 + 5 + PalettizedSection.SIZE * Integer.BYTES;
     private static final int MAX_METADATA_PACKET_BYTES = 1 + 5 + PalettizedSection.SIZE * Short.BYTES;
-    private static final int MAX_COUNTS_PACKET_BYTES = 5 + 256 * 2;
-    public static final int MAX_SECTION_PACKET_BYTES = MAX_BLOCK_ID_PACKET_BYTES + MAX_METADATA_PACKET_BYTES
-        + MAX_COUNTS_PACKET_BYTES;
+    public static final int MAX_SECTION_PACKET_BYTES = MAX_BLOCK_ID_PACKET_BYTES + MAX_METADATA_PACKET_BYTES;
 
     private PalettizedFormat() {}
 
@@ -105,18 +103,15 @@ public final class PalettizedFormat {
 
     public static void writeSectionPacket(ExtendedBlockStorage section, ByteBuffer buffer) {
         PalettizedSection palettized = (PalettizedSection) section;
-        PalettizedArray blockIds = palettized.palettized$getBlockIds();
-        writePacketArray(blockIds, buffer);
+        writePacketArray(palettized.palettized$getBlockIds(), buffer);
         writePacketArray(palettized.palettized$getMetadata(), buffer);
-        writeVarInts(blockIds.countPaletteValues(), buffer);
     }
 
     public static void readSectionPacket(ExtendedBlockStorage section, ByteBuffer buffer) {
         PalettizedArray blockIds = readPacketArray(buffer, BlockIds::resolveBlock);
         PalettizedArray metadata = readPacketArray(buffer, null);
-        int[] counts = readVarInts(buffer);
         PalettizedSection palettized = (PalettizedSection) section;
-        palettized.palettized$setBlockIds(blockIds, matchCounts(blockIds, counts));
+        palettized.palettized$setBlockIds(blockIds, blockIds.countPaletteValues());
         palettized.palettized$setMetadata(metadata);
     }
 
