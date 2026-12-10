@@ -36,7 +36,7 @@ public enum EndlessIdsFormat {
 
         @Override
         void setArray(PalettizedSection section, PalettizedArray array) {
-            section.palettized$setBlockIds(array);
+            section.palettized$setBlockIds(array, null);
         }
     },
     METADATA(new String[] { "Data", "Data1High", "Data2" }, new int[] { 4, 4, 8 }, "Data16", 1, null) {

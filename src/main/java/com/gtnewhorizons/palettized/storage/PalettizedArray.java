@@ -84,6 +84,31 @@ public final class PalettizedArray {
         return new PalettizedArray(values, bits, Arrays.copyOf(collector.palette, 1 << bits), paletteSize, resolver);
     }
 
+    /**
+     * Returns an array from the parts that {@link #getBits}, {@link #copyPalette} and {@link #copyWordHalves} give,
+     * such as a saved section. An index past the palette reads as 0, and a missing word as all 0.
+     *
+     * @param palette null where the words store the values themselves
+     * @throws IllegalArgumentException if {@code bits} isn't 0, 1, 2, 4, 8, 16 or 32, the palette doesn't fit in
+     *                                  {@code bits}, or {@code size} is less than 1
+     */
+    public static PalettizedArray restore(int size, int bits, @Nullable int[] palette, int[] wordHalves,
+        @Nullable IntFunction<Object> resolver) {
+        checkSize(size);
+        boolean validBits = bits == 0 || (bits <= Integer.SIZE && Integer.bitCount(bits) == 1);
+        boolean validPalette = palette == null ? bits >= 1
+            : bits <= Byte.SIZE && palette.length >= 1 && palette.length <= 1 << bits;
+        if (!(validBits && validPalette)) {
+            throw new IllegalArgumentException(
+                "Bits " + bits
+                    + " with "
+                    + (palette == null ? "no palette" : palette.length + " palette values")
+                    + " (expected 0, 1, 2, 4, 8, 16 or 32 bits, and a palette of 1 to 2^bits values up to 8 bits)");
+        }
+        int[] fullPalette = palette == null ? null : Arrays.copyOf(palette, 1 << bits);
+        return new PalettizedArray(size, bits, fullPalette, palette == null ? 0 : palette.length, resolver, wordHalves);
+    }
+
     // a single-value array has 0 bits and one word that holds every entry, so a read of it doesn't branch
     private PalettizedArray(int size, int bits, @Nullable int[] palette, int paletteSize,
         @Nullable IntFunction<Object> resolver) {
@@ -125,6 +150,15 @@ public final class PalettizedArray {
                 packed |= (long) stored << shift;
             }
             words[word] = packed;
+        }
+    }
+
+    // each word is two ints, low half first
+    private PalettizedArray(int size, int bits, @Nullable int[] palette, int paletteSize,
+        @Nullable IntFunction<Object> resolver, int[] wordHalves) {
+        this(size, bits, palette, paletteSize, resolver);
+        for (int word = 0; word < words.length && 2 * word + 1 < wordHalves.length; word++) {
+            words[word] = wordHalves[2 * word] & 0xFFFFFFFFL | (long) wordHalves[2 * word + 1] << Integer.SIZE;
         }
     }
 
@@ -174,6 +208,13 @@ public final class PalettizedArray {
             return object != null ? object : resolver.apply(palette[stored]);
         }
         return resolver.apply(palette == null ? stored : palette[stored]);
+    }
+
+    /** Returns the resolver's object of palette value {@code paletteIndex}, as {@link #getObject} does. */
+    @Nullable
+    public Object getPaletteObject(int paletteIndex) {
+        Object object = objects != null ? objects[paletteIndex] : null;
+        return object != null ? object : resolver.apply(palette[paletteIndex]);
     }
 
     /**
@@ -239,6 +280,72 @@ public final class PalettizedArray {
                 target[entry] = palette == null ? stored : palette[stored];
             }
         }
+    }
+
+    public int getBits() {
+        return bits;
+    }
+
+    /** Returns the number of palette values, or 0 where the words store the values themselves. */
+    public int getPaletteSize() {
+        return palette == null ? 0 : paletteSize;
+    }
+
+    /** Returns the palette values in palette order, or null where the words store the values themselves. */
+    @Nullable
+    public int[] copyPalette() {
+        return palette == null ? null : Arrays.copyOf(palette, paletteSize);
+    }
+
+    /** Returns the words as two ints each, low half first. A single-value array returns no words. */
+    public int[] copyWordHalves() {
+        if (bits == 0) {
+            return new int[0];
+        }
+        int[] halves = new int[2 * words.length];
+        for (int word = 0; word < words.length; word++) {
+            halves[2 * word] = (int) words[word];
+            halves[2 * word + 1] = (int) (words[word] >>> Integer.SIZE);
+        }
+        return halves;
+    }
+
+    /**
+     * Returns the number of entries with each palette value, in palette order, or null where the words store the
+     * values themselves.
+     */
+    @Nullable
+    public int[] countPaletteValues() {
+        if (palette == null) {
+            return null;
+        }
+        int[] counts = new int[paletteSize];
+        if (bits == 0) {
+            counts[0] = size;
+            return counts;
+        }
+        if (bits <= 2) {
+            countByBitCount(counts);
+            return counts;
+        }
+        int entry = 0;
+        for (long word : words) {
+            int end = Math.min(entry + valuesPerWord, size);
+            for (int shift = 0; entry < end; entry++, shift += bits) {
+                int stored = (int) (word >>> shift) & mask;
+                // an index past the palette is a value 0 from a damaged save, which the palette doesn't count
+                if (stored < paletteSize) {
+                    counts[stored]++;
+                }
+            }
+        }
+        return counts;
+    }
+
+    /** Returns the number of words that {@link #copyWordHalves} gives for {@code size} entries of {@code bits}. */
+    public static int countWords(int size, int bits) {
+        int valuesPerWord = bits == 0 ? size : Long.SIZE / bits;
+        return (size + valuesPerWord - 1) / valuesPerWord;
     }
 
     private int readStored(int index) {
@@ -346,6 +453,30 @@ public final class PalettizedArray {
         for (int i = 0; i < paletteSize; i++) {
             paletteIndex.put(palette[i], i);
         }
+    }
+
+    // counts the entries of each index with Long.bitCount over whole words. Unused fields of the last word hold index
+    // 0, so index 0 is the remainder of the entries
+    private void countByBitCount(int[] counts) {
+        final long LOW_BITS = 0x5555555555555555L;
+        int[] indexCounts = new int[1 << bits];
+        for (long word : words) {
+            if (bits == 1) {
+                indexCounts[1] += Long.bitCount(word);
+            } else {
+                long low = word & LOW_BITS;
+                long high = word >>> 1 & LOW_BITS;
+                indexCounts[1] += Long.bitCount(low & ~high);
+                indexCounts[2] += Long.bitCount(high & ~low);
+                indexCounts[3] += Long.bitCount(low & high);
+            }
+        }
+        indexCounts[0] = size;
+        for (int i = 1; i < indexCounts.length; i++) {
+            indexCounts[0] -= indexCounts[i];
+        }
+        // an index past the palette is a value 0 from a damaged save, which the palette doesn't count
+        System.arraycopy(indexCounts, 0, counts, 0, Math.min(paletteSize, indexCounts.length));
     }
 
     /** Maps each palette value to the value's palette index in an open-addressing hash table. */

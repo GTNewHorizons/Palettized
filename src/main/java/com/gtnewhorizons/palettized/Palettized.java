@@ -1,8 +1,15 @@
 package com.gtnewhorizons.palettized;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import com.falsepattern.chunk.api.DataRegistry;
 import com.falsepattern.endlessids.config.GeneralConfig;
+import com.gtnewhorizons.palettized.storage.PalettizedBlockManager;
 
 import cpw.mods.fml.common.Mod;
+import cpw.mods.fml.common.event.FMLInitializationEvent;
+import cpw.mods.fml.common.event.FMLPostInitializationEvent;
 import cpw.mods.fml.common.event.FMLPreInitializationEvent;
 
 @Mod(
@@ -14,6 +21,7 @@ import cpw.mods.fml.common.event.FMLPreInitializationEvent;
 public class Palettized {
 
     public static final String MODID = "palettized";
+    public static final Logger LOG = LogManager.getLogger(MODID);
 
     /** @throws IllegalStateException if the {@code extendBlockItem} setting of EndlessIDs is off */
     @Mod.EventHandler
@@ -24,5 +32,19 @@ public class Palettized {
             throw new IllegalStateException(
                 "Palettized needs the extendBlockItem setting of EndlessIDs (expected extendBlockItem=true in the config of EndlessIDs)");
         }
+    }
+
+    @Mod.EventHandler
+    public void init(FMLInitializationEvent event) {
+        DataRegistry.registerDataManager(new PalettizedBlockManager());
+    }
+
+    // ChunkAPI accepts this only in postInit. A world saved by EndlessIDs lists the two managers, so ChunkAPI shows its
+    // warning and backs the world up on the first load with Palettized
+    @Mod.EventHandler
+    public void postInit(FMLPostInitializationEvent event) {
+        final String ENDLESS_IDS = "endlessids";
+        DataRegistry.disableDataManager(ENDLESS_IDS, "blockid");
+        DataRegistry.disableDataManager(ENDLESS_IDS, "metadata");
     }
 }

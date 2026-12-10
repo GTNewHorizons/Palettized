@@ -1,5 +1,7 @@
 package com.gtnewhorizons.palettized.storage;
 
+import javax.annotation.Nullable;
+
 /**
  * The palettes of an {@link net.minecraft.world.chunk.storage.ExtendedBlockStorage}, which
  * {@code MixinExtendedBlockStorage} adds.
@@ -10,8 +12,12 @@ public interface PalettizedSection {
 
     PalettizedArray palettized$getBlockIds();
 
-    /** Replaces the block IDs, and counts the blocks for {@code isEmpty()} and random ticks. */
-    void palettized$setBlockIds(PalettizedArray blockIds);
+    /**
+     * Replaces the block IDs, and counts the blocks for {@code isEmpty()} and random ticks.
+     *
+     * @param paletteCounts the number of entries with each palette value, or null to count every entry
+     */
+    void palettized$setBlockIds(PalettizedArray blockIds, @Nullable int[] paletteCounts);
 
     PalettizedArray palettized$getMetadata();
 

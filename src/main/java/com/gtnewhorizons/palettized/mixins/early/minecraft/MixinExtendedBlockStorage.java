@@ -1,5 +1,7 @@
 package com.gtnewhorizons.palettized.mixins.early.minecraft;
 
+import javax.annotation.Nullable;
+
 import net.minecraft.block.Block;
 import net.minecraft.init.Blocks;
 import net.minecraft.world.chunk.NibbleArray;
@@ -61,9 +63,13 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     }
 
     @Override
-    public void palettized$setBlockIds(PalettizedArray blockIds) {
+    public void palettized$setBlockIds(PalettizedArray blockIds, @Nullable int[] paletteCounts) {
         palettized$blockIds = blockIds;
-        palettized$countBlocks();
+        if (paletteCounts != null) {
+            palettized$countBlocksByPalette(paletteCounts);
+        } else {
+            palettized$countBlocks();
+        }
     }
 
     @Override
@@ -74,6 +80,23 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     @Override
     public void palettized$setMetadata(PalettizedArray metadata) {
         palettized$metadata = metadata;
+    }
+
+    @Unique
+    private void palettized$countBlocksByPalette(int[] paletteCounts) {
+        int blocks = 0;
+        int tickingBlocks = 0;
+        for (int i = 0; i < paletteCounts.length; i++) {
+            Object block = palettized$blockIds.getPaletteObject(i);
+            if (block != null && block != Blocks.air) {
+                blocks += paletteCounts[i];
+                if (((Block) block).getTickRandomly()) {
+                    tickingBlocks += paletteCounts[i];
+                }
+            }
+        }
+        blockRefCount = blocks;
+        tickRefCount = tickingBlocks;
     }
 
     @Unique
@@ -93,10 +116,10 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         tickRefCount = tickingBlocks;
     }
 
-    // vanilla's loop reads every block through getBlockByExtId(). Counting from the palette replaces the loop
+    // vanilla's method counts the blocks after a load reads the arrays. palettized$setBlockIds() counts them when it
+    // replaces the block IDs, and func_150818_a() keeps the counts on every block change
     @Inject(method = "removeInvalidBlocks", at = @At("HEAD"), cancellable = true)
-    private void palettized$countFromPalette(CallbackInfo ci) {
-        palettized$countBlocks();
+    private void palettized$keepCounts(CallbackInfo ci) {
         ci.cancel();
     }
 
