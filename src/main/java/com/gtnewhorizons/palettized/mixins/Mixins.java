@@ -16,6 +16,10 @@ public enum Mixins implements IMixins {
     SECTION_DATA(new MixinBuilder("EndlessIDs' block managers read and write the palettes for direct callers")
             .addCommonMixins("endlessids.MixinBlockIDManager", "endlessids.MixinBlockMetaManager")
             .setApplyIf(() -> true)
+            .setPhase(Phase.EARLY)),
+    CONVERSION_PROGRESS(new MixinBuilder("The conversion pass's progress on the loading screen")
+            .addClientMixins("minecraft.MixinLoadingScreenRenderer")
+            .setApplyIf(() -> true)
             .setPhase(Phase.EARLY));
     // spotless:on
 

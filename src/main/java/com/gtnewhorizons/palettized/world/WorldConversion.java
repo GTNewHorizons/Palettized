@@ -37,10 +37,14 @@ import com.gtnewhorizons.palettized.section.PalettizedFormat;
  */
 public final class WorldConversion {
 
+    // the loading screen reads the pass that runs now from the client thread. A pass runs while the server loads a
+    // world, so one pass runs at a time
+    @Nullable
+    private static volatile RunningPass runningPass;
+
     private WorldConversion() {}
 
     public static PassResult convert(Path saveDirectory) {
-        final long PROGRESS_SECONDS = 5;
         List<Path> regionFiles;
         try {
             regionFiles = findRegionFiles(saveDirectory);
@@ -53,6 +57,40 @@ public final class WorldConversion {
         Palettized.LOG.info("pass.start regionFiles={}", regionFiles.size());
         long startNanos = System.nanoTime();
         Tally tally = new Tally();
+        runningPass = new RunningPass(tally, regionFiles.size(), startNanos);
+        try {
+            convertRegionFiles(regionFiles, tally);
+        } finally {
+            runningPass = null;
+        }
+        PassResult result = tally.toResult(regionFiles.size());
+        Palettized.LOG.info(
+            "pass.done regionFiles={} rewrittenChunks={} failedChunks={} unreadableChunks={} failedFiles={} seconds={}",
+            result.regionFiles(),
+            result.rewrittenChunks(),
+            result.failedChunks(),
+            result.unreadableChunks(),
+            result.failedFiles(),
+            TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startNanos));
+        return result;
+    }
+
+    /** Returns the progress of the pass that runs now, or null when no pass runs. */
+    @Nullable
+    public static PassProgress getProgress() {
+        RunningPass pass = runningPass;
+        if (pass == null) {
+            return null;
+        }
+        return new PassProgress(
+            pass.tally().doneFiles.get(),
+            pass.regionFiles(),
+            pass.tally().rewrittenChunks.sum(),
+            TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - pass.startNanos()));
+    }
+
+    private static void convertRegionFiles(List<Path> regionFiles, Tally tally) {
+        final long PROGRESS_SECONDS = 5;
         ExecutorService pool = Executors.newFixedThreadPool(
             Runtime.getRuntime()
                 .availableProcessors(),
@@ -79,16 +117,6 @@ public final class WorldConversion {
                 .interrupt();
             tally.failedFiles.incrementAndGet();
         }
-        PassResult result = tally.toResult(regionFiles.size());
-        Palettized.LOG.info(
-            "pass.done regionFiles={} rewrittenChunks={} failedChunks={} unreadableChunks={} failedFiles={} seconds={}",
-            result.regionFiles(),
-            result.rewrittenChunks(),
-            result.failedChunks(),
-            result.unreadableChunks(),
-            result.failedFiles(),
-            TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startNanos));
-        return result;
     }
 
     private static List<Path> findRegionFiles(Path saveDirectory) throws IOException {
@@ -152,6 +180,18 @@ public final class WorldConversion {
             return failedChunks == 0 && failedFiles == 0;
         }
     }
+
+    @Desugar
+    public record PassProgress(int doneFiles, int regionFiles, long rewrittenChunks, long seconds) {
+
+        public int getPercent() {
+            final int ALL = 100;
+            return regionFiles == 0 ? ALL : ALL * doneFiles / regionFiles;
+        }
+    }
+
+    @Desugar
+    private record RunningPass(Tally tally, int regionFiles, long startNanos) {}
 
     private static final class RegionConversion {
 
