@@ -100,8 +100,8 @@ class PalettizedFormatTest {
     }
 
     /**
-     * The count of a palette index is the number of entries with the index's palette value. An array whose words store
-     * the values themselves has no palette index to count.
+     * The count of a palette index is the number of entries with the index's palette value, in a pass for the index
+     * and in one pass for every index. An array whose words store the values themselves has no palette index to count.
      */
     @ParameterizedTest
     @MethodSource("com.gtnewhorizons.palettized.section.TestSections#valuePools")
@@ -113,14 +113,18 @@ class PalettizedFormatTest {
 
         if (palette == null) {
             assertThrows(IllegalStateException.class, () -> array.countEntriesWithIndex(0));
+            assertThrows(IllegalStateException.class, () -> array.countEntriesPerIndex(new int[1]));
             return;
         }
+        int[] counts = new int[1 << array.getBits()];
+        array.countEntriesPerIndex(counts);
         for (int i = 0; i < palette.length; i++) {
             int entries = 0;
             for (int value : values) {
                 entries += value == palette[i] ? 1 : 0;
             }
             assertEquals(entries, array.countEntriesWithIndex(i));
+            assertEquals(entries, counts[i]);
         }
     }
 

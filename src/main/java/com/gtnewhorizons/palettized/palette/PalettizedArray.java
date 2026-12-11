@@ -342,13 +342,44 @@ public final class PalettizedArray {
         int count = 0;
         for (long word : words) {
             long differences = word ^ pattern;
-            for (int shift = 1; shift < bits; shift <<= 1) {
-                differences |= differences >>> shift;
+            if (bits >= 2) {
+                differences |= differences >>> 1;
+            }
+            if (bits >= 4) {
+                differences |= differences >>> 2;
+            }
+            if (bits >= 8) {
+                differences |= differences >>> 4;
             }
             count += Long.bitCount(~differences & lowestBits);
         }
         // the unused fields of the last word are index 0
         return paletteIndex == 0 ? count - (words.length * valuesPerWord - size) : count;
+    }
+
+    /**
+     * Adds the number of entries with each palette index to {@code counts}, in one pass over the entries. A damaged
+     * save can have indices past the palette, and those indices get counts too.
+     *
+     * @param counts at least {@code 2^bits} counts
+     * @throws IllegalStateException if the words store the values themselves
+     */
+    public void countEntriesPerIndex(int[] counts) {
+        if (palette == null) {
+            throw new IllegalStateException(
+                "An array of " + bits + " bits whose words store the values themselves (expected a palette)");
+        }
+        if (bits == 0) {
+            counts[0] += size;
+            return;
+        }
+        int entry = 0;
+        for (long word : words) {
+            int end = Math.min(entry + valuesPerWord, size);
+            for (int shift = 0; entry < end; entry++, shift += bits) {
+                counts[(int) (word >>> shift) & mask]++;
+            }
+        }
     }
 
     /** Returns the number of words that {@link #copyWordHalves} gives for {@code size} entries of {@code bits}. */

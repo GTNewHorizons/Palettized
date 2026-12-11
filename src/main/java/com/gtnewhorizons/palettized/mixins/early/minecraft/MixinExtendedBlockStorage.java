@@ -72,18 +72,38 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         }
     }
 
-    // a section usually has one air state and few randomly ticking states, so only the entries of those states are
-    // counted. An entry with an index past the palette, from a damaged save, reads as air and counts as a block
+    // only the entries of states that are air or tick randomly are counted. When more than `MAX_SINGLE_STATE_PASSES` of
+    // the section's states are air or tick randomly, one pass over every entry counts all states at once. Otherwise
+    // each such state gets its own pass over the words. A damaged save can have an entry with an index past the
+    // palette. Such an entry reads as air and counts as a block
     @Unique
     private void palettized$countBlocksByPalette() {
+        final int MAX_SINGLE_STATE_PASSES = 2;
+        PalettizedArray states = palettized$states;
+        int countedStates = 0;
+        for (int i = 0; i < states.getPaletteSize(); i++) {
+            Block block = ((BlockState) states.getPaletteObject(i)).getBlock();
+            if (block == Blocks.air || block.getTickRandomly()) {
+                countedStates++;
+            }
+        }
+        int[] counts = null;
+        if (countedStates > MAX_SINGLE_STATE_PASSES) {
+            counts = new int[1 << states.getBits()];
+            states.countEntriesPerIndex(counts);
+        }
         int airBlocks = 0;
         int tickingBlocks = 0;
-        for (int i = 0; i < palettized$states.getPaletteSize(); i++) {
-            Block block = ((BlockState) palettized$states.getPaletteObject(i)).getBlock();
-            if (block == Blocks.air) {
-                airBlocks += palettized$states.countEntriesWithIndex(i);
-            } else if (block.getTickRandomly()) {
-                tickingBlocks += palettized$states.countEntriesWithIndex(i);
+        for (int i = 0; i < states.getPaletteSize(); i++) {
+            Block block = ((BlockState) states.getPaletteObject(i)).getBlock();
+            boolean isAir = block == Blocks.air;
+            if (isAir || block.getTickRandomly()) {
+                int entries = counts != null ? counts[i] : states.countEntriesWithIndex(i);
+                if (isAir) {
+                    airBlocks += entries;
+                } else {
+                    tickingBlocks += entries;
+                }
             }
         }
         blockRefCount = SIZE - airBlocks;
