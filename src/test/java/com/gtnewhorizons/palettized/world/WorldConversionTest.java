@@ -1,16 +1,20 @@
 package com.gtnewhorizons.palettized.world;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.IntStream;
 
 import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
@@ -19,6 +23,8 @@ import net.minecraft.world.chunk.storage.RegionFile;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import com.gtnewhorizons.palettized.section.PalettizedFormat;
 import com.gtnewhorizons.palettized.section.TestSections;
@@ -31,8 +37,9 @@ class WorldConversionTest {
     private static final int[][] CHUNK_POSITIONS = { { 0, 0 }, { 31, 31 }, { 0, 31 }, { 17, 5 } };
 
     /**
-     * A pass converts every section of every region folder, and a second pass rewrites nothing. A region file outside a
-     * folder named region is left alone.
+     * A pass converts every section of every region folder, and a second pass rewrites nothing. A converted region file
+     * has no unused sectors, and keeps the timestamp of each chunk. A region file outside a folder named region is left
+     * alone.
      */
     @Test
     void passConvertsEveryRegionFolder(@TempDir Path saveDirectory) throws IOException {
@@ -47,6 +54,10 @@ class WorldConversionTest {
             originals.addAll(writeChunks(regionFile, seed++));
         }
         List<NBTTagCompound> otherOriginals = writeChunks(otherFile, seed);
+        List<int[]> timestamps = new ArrayList<>();
+        for (Path regionFile : regionFiles) {
+            timestamps.add(readTimestamps(regionFile));
+        }
 
         WorldConversion.PassResult conversion = WorldConversion.convert(saveDirectory);
         WorldConversion.PassResult repeat = WorldConversion.convert(saveDirectory);
@@ -61,6 +72,35 @@ class WorldConversionTest {
         }
         assertEquals(expected, readAllChunks(regionFiles));
         assertEquals(otherOriginals, readAllChunks(Arrays.asList(otherFile)));
+        for (int i = 0; i < regionFiles.size(); i++) {
+            assertEquals(0, countUnusedSectors(regionFiles.get(i)));
+            assertArrayEquals(timestamps.get(i), readTimestamps(regionFiles.get(i)));
+        }
+    }
+
+    static IntStream chunkIndices() {
+        return IntStream.range(0, CHUNK_POSITIONS.length);
+    }
+
+    /**
+     * A chunk that the game can't read keeps its bytes, and the other chunks of its region file convert. Each chunk
+     * position takes a turn as the damaged chunk.
+     */
+    @ParameterizedTest
+    @MethodSource("chunkIndices")
+    void damagedChunkKeepsItsBytes(int damagedIndex, @TempDir Path saveDirectory) throws IOException {
+        final int[] DAMAGED = CHUNK_POSITIONS[damagedIndex];
+        Path regionFile = saveDirectory.resolve("region/r.0.0.mca");
+        writeChunks(regionFile, 0);
+        damageChunk(regionFile, DAMAGED);
+        byte[] damagedRecord = readRecord(regionFile, DAMAGED);
+
+        WorldConversion.PassResult conversion = WorldConversion.convert(saveDirectory);
+
+        assertTrue(conversion.isComplete());
+        assertEquals(1, conversion.unreadableChunks());
+        assertEquals(CHUNK_POSITIONS.length - 1, conversion.rewrittenChunks());
+        assertArrayEquals(damagedRecord, readRecord(regionFile, DAMAGED));
     }
 
     private static List<NBTTagCompound> writeChunks(Path regionFile, int seed) throws IOException {
@@ -112,6 +152,56 @@ class WorldConversionTest {
             }
         }
         return chunkTags;
+    }
+
+    private static final int SECTOR_BYTES = 4096;
+    private static final int CHUNKS = 1024;
+
+    private static int[] readTimestamps(Path regionFile) throws IOException {
+        int[] timestamps = new int[CHUNKS];
+        ByteBuffer.wrap(Files.readAllBytes(regionFile), SECTOR_BYTES, SECTOR_BYTES)
+            .asIntBuffer()
+            .get(timestamps);
+        return timestamps;
+    }
+
+    private static int countUnusedSectors(Path regionFile) throws IOException {
+        final int HEADER_SECTORS = 2;
+        ByteBuffer header = ByteBuffer.wrap(Files.readAllBytes(regionFile));
+        int usedSectors = HEADER_SECTORS;
+        for (int chunk = 0; chunk < CHUNKS; chunk++) {
+            usedSectors += header.getInt(chunk * Integer.BYTES) & 0xFF;
+        }
+        return (int) (Files.size(regionFile) / SECTOR_BYTES) - usedSectors;
+    }
+
+    /** Returns the bytes of the chunk's record, from the length to the end of the compressed NBT. */
+    private static byte[] readRecord(Path regionFile, int[] position) throws IOException {
+        ByteBuffer file = ByteBuffer.wrap(Files.readAllBytes(regionFile));
+        int start = findRecordStart(file, position);
+        byte[] record = new byte[Integer.BYTES + file.getInt(start)];
+        ((ByteBuffer) file.position(start)).get(record);
+        return record;
+    }
+
+    // overwrites the start of the compressed NBT, so zlib rejects the stream
+    private static void damageChunk(Path regionFile, int[] position) throws IOException {
+        final int DATA_START = Integer.BYTES + 1;
+        final int DAMAGED_BYTES = 16;
+        int start = findRecordStart(ByteBuffer.wrap(Files.readAllBytes(regionFile)), position);
+        try (RandomAccessFile out = new RandomAccessFile(regionFile.toFile(), "rw")) {
+            out.seek(start + DATA_START);
+            byte[] garbage = new byte[DAMAGED_BYTES];
+            Arrays.fill(garbage, (byte) 0xFF);
+            out.write(garbage);
+        }
+    }
+
+    private static int findRecordStart(ByteBuffer file, int[] position) {
+        final int CHUNKS_PER_SIDE = 32;
+        final int SECTOR_COUNT_BITS = 8;
+        int location = file.getInt((position[0] + position[1] * CHUNKS_PER_SIDE) * Integer.BYTES);
+        return (location >>> SECTOR_COUNT_BITS) * SECTOR_BYTES;
     }
 
     private static NBTTagCompound convertSections(NBTTagCompound chunkTag) {

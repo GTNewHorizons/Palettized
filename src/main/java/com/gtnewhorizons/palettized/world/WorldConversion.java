@@ -1,12 +1,23 @@
 package com.gtnewhorizons.palettized.world;
 
+import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -18,6 +29,9 @@ import java.util.concurrent.atomic.LongAdder;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import java.util.zip.DeflaterOutputStream;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.InflaterInputStream;
 
 import javax.annotation.Nullable;
 
@@ -26,14 +40,16 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.world.chunk.storage.RegionFile;
 
+import org.apache.logging.log4j.Level;
+
 import com.github.bsideup.jabel.Desugar;
 import com.gtnewhorizons.palettized.Palettized;
 import com.gtnewhorizons.palettized.section.PalettizedFormat;
 
 /**
  * Rewrites the sections of every region file of a save from EndlessIDs' format into palettes. Each thread converts one
- * region file at a time. The pass reads each rewritten chunk back, and counts a chunk that doesn't read back with
- * palettes in every section as failed.
+ * region file at a time, into a packed copy that replaces the file. A file whose copy fails to write or read back stays
+ * as it was, and counts as failed.
  */
 public final class WorldConversion {
 
@@ -64,11 +80,12 @@ public final class WorldConversion {
             runningPass = null;
         }
         PassResult result = tally.toResult(regionFiles.size());
-        Palettized.LOG.info(
-            "pass.done regionFiles={} rewrittenChunks={} failedChunks={} unreadableChunks={} failedFiles={} seconds={}",
+        Level level = result.unreadableChunks() == 0 && result.failedFiles() == 0 ? Level.INFO : Level.WARN;
+        Palettized.LOG.log(
+            level,
+            "pass.done regionFiles={} rewrittenChunks={} unreadableChunks={} failedFiles={} seconds={}",
             result.regionFiles(),
             result.rewrittenChunks(),
-            result.failedChunks(),
             result.unreadableChunks(),
             result.failedFiles(),
             TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startNanos));
@@ -97,7 +114,10 @@ public final class WorldConversion {
             WorldConversion::createThread);
         List<Future<?>> tasks = new ArrayList<>();
         for (Path regionFile : regionFiles) {
-            tasks.add(pool.submit(() -> convertRegionFile(regionFile, tally)));
+            tasks.add(pool.submit(() -> {
+                convertRegionFile(regionFile, tally);
+                return null;
+            }));
         }
         pool.shutdown();
         try {
@@ -162,22 +182,19 @@ public final class WorldConversion {
         }
     }
 
-    private static void convertRegionFile(Path regionFile, Tally tally) {
-        RegionConversion conversion = new RegionConversion(regionFile, tally);
+    private static void convertRegionFile(Path regionFile, Tally tally) throws IOException {
         try {
-            conversion.run();
+            new RegionConversion(regionFile, tally).run();
         } finally {
-            conversion.close();
             tally.doneFiles.incrementAndGet();
         }
     }
 
     @Desugar
-    public record PassResult(int regionFiles, long rewrittenChunks, long failedChunks, long unreadableChunks,
-        int failedFiles) {
+    public record PassResult(int regionFiles, long rewrittenChunks, long unreadableChunks, int failedFiles) {
 
         public boolean isComplete() {
-            return failedChunks == 0 && failedFiles == 0;
+            return failedFiles == 0;
         }
     }
 
@@ -193,55 +210,246 @@ public final class WorldConversion {
     @Desugar
     private record RunningPass(Tally tally, int regionFiles, long startNanos) {}
 
+    /**
+     * Converts one region file into a packed copy beside the file, and moves the copy over the file once vanilla's
+     * {@link RegionFile} reads the copy back. In the copy, each record follows the one before it, so the copy has no
+     * unused sectors. A file without a chunk to convert stays as it is.
+     */
     private static final class RegionConversion {
 
+        private static final int SECTOR_BYTES = 4096;
+        private static final int CHUNKS_PER_SIDE = 32;
+        private static final int CHUNKS = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE;
+        // a sector of chunk locations, then a sector of timestamps
+        private static final int HEADER_SECTORS = 2;
+        // a location keeps the sector count in its low byte, and vanilla's RegionFile doesn't write a chunk of 256
+        // sectors or more
+        private static final int MAX_RECORD_SECTORS = 255;
+        private static final int SECTOR_COUNT_BITS = 8;
+        private static final int SECTOR_COUNT_MASK = 0xFF;
+        private static final byte GZIP = 1;
+        private static final byte ZLIB = 2;
+
         private final Path regionFile;
+        private final Path packedFile;
         private final Tally tally;
-        private final RegionFile region;
+        private final int[] locations = new int[CHUNKS];
+        private final int[] timestamps = new int[CHUNKS];
+        private final int[] packedLocations = new int[CHUNKS];
+        // the chunks with sections that this conversion rewrote
+        private final boolean[] converted = new boolean[CHUNKS];
 
         RegionConversion(Path regionFile, Tally tally) {
             this.regionFile = regionFile;
+            this.packedFile = regionFile.resolveSibling(regionFile.getFileName() + ".palettized.tmp");
             this.tally = tally;
-            region = new RegionFile(regionFile.toFile());
         }
 
-        void run() {
-            final int CHUNKS_PER_SIDE = 32;
-            for (int z = 0; z < CHUNKS_PER_SIDE; z++) {
-                for (int x = 0; x < CHUNKS_PER_SIDE; x++) {
-                    if (region.isChunkSaved(x, z)) {
-                        convertChunk(x, z);
+        void run() throws IOException {
+            try {
+                int convertedChunks;
+                try (FileChannel source = FileChannel.open(regionFile, StandardOpenOption.READ)) {
+                    // vanilla's RegionFile treats a file shorter than its header as a new region without chunks
+                    if (source.size() < HEADER_SECTORS * SECTOR_BYTES) {
+                        return;
                     }
+                    IntBuffer header = readFully(source, 0, HEADER_SECTORS * SECTOR_BYTES).asIntBuffer();
+                    header.get(locations)
+                        .get(timestamps);
+                    convertedChunks = writePackedCopy(source);
                 }
+                if (convertedChunks == 0) {
+                    return;
+                }
+                checkPackedCopy();
+                Files.move(packedFile, regionFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                tally.rewrittenChunks.add(convertedChunks);
+            } finally {
+                Files.deleteIfExists(packedFile);
             }
         }
 
-        private void convertChunk(int x, int z) {
+        /** @throws IOException if a record needs more sectors than a region location holds */
+        private int writePackedCopy(FileChannel source) throws IOException {
+            int convertedChunks = 0;
+            int nextSector = HEADER_SECTORS;
+            try (FileChannel packed = FileChannel.open(
+                packedFile,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.TRUNCATE_EXISTING,
+                StandardOpenOption.WRITE)) {
+                for (int chunk = 0; chunk < CHUNKS; chunk++) {
+                    byte[] sectors = readSectors(source, chunk);
+                    if (sectors == null) {
+                        continue;
+                    }
+                    byte[] record = convertRecord(sectors, chunk);
+                    convertedChunks += converted[chunk] ? 1 : 0;
+                    int recordSectors = (record.length + SECTOR_BYTES - 1) / SECTOR_BYTES;
+                    if (recordSectors > MAX_RECORD_SECTORS) {
+                        throw new IOException(
+                            "Chunk " + chunk
+                                + " of "
+                                + regionFile
+                                + " takes "
+                                + recordSectors
+                                + " sectors (expected at most "
+                                + MAX_RECORD_SECTORS
+                                + ")");
+                    }
+                    packed.write(ByteBuffer.wrap(record), (long) nextSector * SECTOR_BYTES);
+                    packedLocations[chunk] = nextSector << SECTOR_COUNT_BITS | recordSectors;
+                    nextSector += recordSectors;
+                }
+                long end = (long) nextSector * SECTOR_BYTES;
+                // the last record fills its last sector only in part
+                if (packed.size() < end) {
+                    packed.write(ByteBuffer.allocate(1), end - 1);
+                }
+                ByteBuffer header = ByteBuffer.allocate(HEADER_SECTORS * SECTOR_BYTES);
+                header.asIntBuffer()
+                    .put(packedLocations)
+                    .put(timestamps);
+                packed.write(header, 0);
+                packed.force(true);
+            }
+            return convertedChunks;
+        }
+
+        /**
+         * Returns the sectors at the chunk's location, or null for a chunk without a location. A location outside the
+         * file has no bytes to keep, and vanilla's RegionFile doesn't read the chunk either.
+         */
+        @Nullable
+        private byte[] readSectors(FileChannel source, int chunk) throws IOException {
+            int location = locations[chunk];
+            if (location == 0) {
+                return null;
+            }
+            int firstSector = location >>> SECTOR_COUNT_BITS;
+            long start = (long) firstSector * SECTOR_BYTES;
+            int sectorBytes = (location & SECTOR_COUNT_MASK) * SECTOR_BYTES;
+            if (firstSector < HEADER_SECTORS || start + sectorBytes > source.size()) {
+                tally.unreadableChunks.increment();
+                Palettized.LOG.debug("pass.chunk.outside file={} chunk={} location={}", regionFile, chunk, location);
+                return null;
+            }
+            return readFully(source, start, sectorBytes).array();
+        }
+
+        /**
+         * Returns the record to write for the chunk. A chunk with sections in EndlessIDs' format gets a new record, and
+         * another chunk keeps its own bytes. A chunk that the game can't read keeps all of its sectors.
+         */
+        private byte[] convertRecord(byte[] sectors, int chunk) {
+            int length = ByteBuffer.wrap(sectors)
+                .getInt();
+            if (length <= 0 || length > sectors.length - Integer.BYTES) {
+                reportUnreadable(
+                    chunk,
+                    new IOException("Record length " + length + " in " + sectors.length + " bytes"));
+                return sectors;
+            }
+            byte[] record = Arrays.copyOf(sectors, Integer.BYTES + length);
             NBTTagCompound chunkTag;
             try {
-                chunkTag = readChunk(x, z);
+                chunkTag = readChunkTag(record);
             } catch (IOException exception) {
-                // the game generates a chunk again when the game can't read the chunk. The format doesn't change that,
-                // so skip the chunk
-                tally.unreadableChunks.increment();
-                Palettized.LOG.warn("pass.chunk.unreadable file={} x={} z={}", regionFile, x, z, exception);
-                return;
+                reportUnreadable(chunk, exception);
+                return record;
             }
-            if (chunkTag == null || convertSections(chunkTag) == 0) {
-                return;
+            if (convertSections(chunkTag) == 0) {
+                return record;
             }
+            converted[chunk] = true;
+            return writeRecord(chunkTag);
+        }
+
+        // the game generates a chunk again when the game can't read the chunk. The format doesn't change that, so the
+        // pass keeps the chunk's bytes
+        private void reportUnreadable(int chunk, IOException exception) {
+            tally.unreadableChunks.increment();
+            Palettized.LOG.debug("pass.chunk.unreadable file={} chunk={}", regionFile, chunk, exception);
+        }
+
+        /** @throws IOException if the compression type is unknown, or the compressed NBT is damaged */
+        private static NBTTagCompound readChunkTag(byte[] record) throws IOException {
+            final int DATA_START = Integer.BYTES + 1;
+            InputStream data = new ByteArrayInputStream(record, DATA_START, record.length - DATA_START);
+            byte compression = record[Integer.BYTES];
+            InputStream decompressed;
+            if (compression == GZIP) {
+                decompressed = new GZIPInputStream(data);
+            } else if (compression == ZLIB) {
+                decompressed = new InflaterInputStream(data);
+            } else {
+                throw new IOException("Compression type " + compression + " (expected 1 or 2)");
+            }
+            try (DataInputStream in = new DataInputStream(new BufferedInputStream(decompressed))) {
+                return CompressedStreamTools.read(in);
+            }
+        }
+
+        private static int convertSections(NBTTagCompound chunkTag) {
+            NBTTagList sections = readSections(chunkTag);
+            int convertedSections = 0;
+            for (int i = 0; i < sections.tagCount(); i++) {
+                NBTTagCompound sectionTag = sections.getCompoundTagAt(i);
+                if (!PalettizedFormat.hasPalettes(sectionTag)) {
+                    PalettizedFormat.convertEndlessIdsNbt(sectionTag);
+                    convertedSections++;
+                }
+            }
+            return convertedSections;
+        }
+
+        private static NBTTagList readSections(NBTTagCompound chunkTag) {
+            final int COMPOUND_TYPE = 10;
+            return chunkTag.getCompoundTag("Level")
+                .getTagList("Sections", COMPOUND_TYPE);
+        }
+
+        // vanilla's RegionFile writes the same header and zlib compression
+        private static byte[] writeRecord(NBTTagCompound chunkTag) {
+            ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+            try (DataOutputStream out = new DataOutputStream(new DeflaterOutputStream(compressed))) {
+                CompressedStreamTools.write(chunkTag, out);
+            } catch (IOException exception) {
+                throw new UncheckedIOException(exception);
+            }
+            byte[] data = compressed.toByteArray();
+            return ByteBuffer.allocate(Integer.BYTES + 1 + data.length)
+                .putInt(data.length + 1)
+                .put(ZLIB)
+                .put(data)
+                .array();
+        }
+
+        /**
+         * Reads the copy with vanilla's RegionFile. The game reads region files with the same class.
+         *
+         * @throws IOException if a converted chunk reads back without palettes in every section, or another chunk of
+         *                     the copy is missing
+         */
+        private void checkPackedCopy() throws IOException {
+            RegionFile region = new RegionFile(packedFile.toFile());
             try {
-                writeChunk(chunkTag, x, z);
-            } catch (IOException exception) {
-                tally.failedChunks.increment();
-                Palettized.LOG.error("pass.chunk.failed file={} x={} z={}", regionFile, x, z, exception);
-                return;
+                for (int chunk = 0; chunk < CHUNKS; chunk++) {
+                    int x = chunk % CHUNKS_PER_SIDE;
+                    int z = chunk / CHUNKS_PER_SIDE;
+                    boolean readBack = converted[chunk] ? hasPalettes(readChunk(region, x, z))
+                        : packedLocations[chunk] == 0 || region.isChunkSaved(x, z);
+                    if (!readBack) {
+                        throw new IOException("Chunk " + chunk + " of " + packedFile + " doesn't read back");
+                    }
+                }
+            } finally {
+                region.close();
             }
-            tally.rewrittenChunks.increment();
         }
 
         @Nullable
-        private NBTTagCompound readChunk(int x, int z) throws IOException {
+        private static NBTTagCompound readChunk(RegionFile region, int x, int z) throws IOException {
             DataInputStream in = region.getChunkDataInputStream(x, z);
             if (in == null) {
                 return null;
@@ -251,34 +459,10 @@ public final class WorldConversion {
             }
         }
 
-        private static int convertSections(NBTTagCompound chunkTag) {
-            NBTTagList sections = readSections(chunkTag);
-            int converted = 0;
-            for (int i = 0; i < sections.tagCount(); i++) {
-                NBTTagCompound sectionTag = sections.getCompoundTagAt(i);
-                if (!PalettizedFormat.hasPalettes(sectionTag)) {
-                    PalettizedFormat.convertEndlessIdsNbt(sectionTag);
-                    converted++;
-                }
+        private static boolean hasPalettes(@Nullable NBTTagCompound chunkTag) {
+            if (chunkTag == null) {
+                return false;
             }
-            return converted;
-        }
-
-        /** @throws IOException if a section of the chunk reads back without palettes */
-        private void writeChunk(NBTTagCompound chunkTag, int x, int z) throws IOException {
-            try (DataOutputStream out = region.getChunkDataOutputStream(x, z)) {
-                CompressedStreamTools.write(chunkTag, out);
-            }
-            // RegionFile.write() prints the stack trace of an I/O error without a throw, and skips a chunk of 1 MiB or
-            // more. Read the chunk back
-            NBTTagCompound writtenTag = readChunk(x, z);
-            if (writtenTag == null || !hasPalettes(writtenTag)) {
-                throw new IOException(
-                    "Chunk " + x + ", " + z + " of " + regionFile + " reads back without palettes in every section");
-            }
-        }
-
-        private static boolean hasPalettes(NBTTagCompound chunkTag) {
             NBTTagList sections = readSections(chunkTag);
             for (int i = 0; i < sections.tagCount(); i++) {
                 if (!PalettizedFormat.hasPalettes(sections.getCompoundTagAt(i))) {
@@ -288,19 +472,15 @@ public final class WorldConversion {
             return true;
         }
 
-        private static NBTTagList readSections(NBTTagCompound chunkTag) {
-            final int COMPOUND_TYPE = 10;
-            return chunkTag.getCompoundTag("Level")
-                .getTagList("Sections", COMPOUND_TYPE);
-        }
-
-        void close() {
-            try {
-                region.close();
-            } catch (IOException exception) {
-                tally.failedFiles.incrementAndGet();
-                Palettized.LOG.error("pass.file.failed file={}", regionFile, exception);
+        private static ByteBuffer readFully(FileChannel source, long position, int length) throws IOException {
+            ByteBuffer buffer = ByteBuffer.allocate(length);
+            while (buffer.hasRemaining()) {
+                if (source.read(buffer, position + buffer.position()) < 0) {
+                    throw new EOFException("End of file at " + (position + buffer.position()));
+                }
             }
+            buffer.flip();
+            return buffer;
         }
     }
 
@@ -309,16 +489,10 @@ public final class WorldConversion {
         final AtomicInteger doneFiles = new AtomicInteger();
         final AtomicInteger failedFiles = new AtomicInteger();
         final LongAdder rewrittenChunks = new LongAdder();
-        final LongAdder failedChunks = new LongAdder();
         final LongAdder unreadableChunks = new LongAdder();
 
         PassResult toResult(int regionFiles) {
-            return new PassResult(
-                regionFiles,
-                rewrittenChunks.sum(),
-                failedChunks.sum(),
-                unreadableChunks.sum(),
-                failedFiles.get());
+            return new PassResult(regionFiles, rewrittenChunks.sum(), unreadableChunks.sum(), failedFiles.get());
         }
     }
 }
