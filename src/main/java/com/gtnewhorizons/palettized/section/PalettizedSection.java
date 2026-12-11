@@ -1,7 +1,5 @@
 package com.gtnewhorizons.palettized.section;
 
-import javax.annotation.Nullable;
-
 import net.minecraft.block.Block;
 
 import com.gtnewhorizons.palettized.palette.PalettizedArray;
@@ -17,12 +15,8 @@ public interface PalettizedSection {
 
     PalettizedArray palettized$getStates();
 
-    /**
-     * Replaces the states, and counts the blocks for {@code isEmpty()} and random ticks.
-     *
-     * @param paletteCounts the number of entries with each palette value, or null to count every entry
-     */
-    void palettized$setStates(PalettizedArray states, @Nullable int[] paletteCounts);
+    /** Replaces the states, and counts the blocks for {@code isEmpty()} and random ticks. */
+    void palettized$setStates(PalettizedArray states);
 
     /** Sets the block and metadata of an entry in one step, and updates the block counts. */
     void palettized$setBlockState(int x, int y, int z, Block block, int metadata);

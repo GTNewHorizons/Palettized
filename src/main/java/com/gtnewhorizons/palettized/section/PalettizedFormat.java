@@ -24,18 +24,18 @@ import com.gtnewhorizons.palettized.state.BlockStates;
  *     layout version     {@link #LAYOUT_VERSION}
  *     bits               0, 1, 2, 4 or 8, or 16 past 256 palette entries
  *     palette            length, then the block ID, metadata and stored property count of each entry
- *     counts             length, then the number of entries with each palette entry
+ *     counts             length, then counts that a load skips
  *     words              two ints per long word, low half first
  * </pre>
  *
- * Each word holds the palette indices of its entries. An array of 0 bits has no words, and a counts length of 0 stands
- * for no counts. A save of this layout version has no stored properties, so every stored property count is 0. A
- * compound of named tags would repeat its tag names in every section, and the names cost bytes after zlib.
+ * Each word holds the palette indices of its entries. An array of 0 bits has no words. A save writes a counts length
+ * of 0, and a load counts the blocks of the section from the words. A save of this layout version has no stored
+ * properties, so every stored property count is 0. A compound of named tags would repeat its tag names in every
+ * section, and the names cost bytes after zlib.
  *
  * <p>
- * A packet has the same parts without the version and the counts. The client counts the blocks of a section when the
- * packet arrives. In a packet, the bits are a byte, the palette length and entries are VarInts, and the words are
- * ints.
+ * A packet has the same parts without the version and the counts. In a packet, the bits are a byte, the palette
+ * length and entries are VarInts, and the words are ints.
  */
 public final class PalettizedFormat {
 
@@ -65,8 +65,11 @@ public final class PalettizedFormat {
     /** Reads the palette of a section. A damaged tag leaves the section's blocks as air, and logs the section. */
     public static void readNbt(Chunk chunk, ExtendedBlockStorage section, NBTTagCompound sectionTag) {
         try {
-            ReadStates read = readInts(sectionTag.getIntArray(TAG), RuntimeStates.INSTANCE, BlockStates::getStateById);
-            ((PalettizedSection) section).palettized$setStates(read.states, matchCounts(read.states, read.counts));
+            PalettizedArray states = readInts(
+                sectionTag.getIntArray(TAG),
+                RuntimeStates.INSTANCE,
+                BlockStates::getStateById);
+            ((PalettizedSection) section).palettized$setStates(states);
         } catch (IllegalArgumentException exception) {
             Palettized.LOG.error(
                 "section.damaged chunkX={} chunkZ={} sectionY={}",
@@ -95,7 +98,7 @@ public final class PalettizedFormat {
     public static void copySection(ExtendedBlockStorage from, ExtendedBlockStorage to) {
         PalettizedArray states = ((PalettizedSection) from).palettized$getStates()
             .copy();
-        ((PalettizedSection) to).palettized$setStates(states, states.countPaletteValues());
+        ((PalettizedSection) to).palettized$setStates(states);
     }
 
     public static void writeChunkPacket(Chunk chunk, int sectionMask, ByteBuffer buffer) {
@@ -122,16 +125,18 @@ public final class PalettizedFormat {
 
     public static void readSectionPacket(ExtendedBlockStorage section, ByteBuffer buffer) {
         PalettizedArray states = readPacketStates(buffer, RuntimeStates.INSTANCE, BlockStates::getStateById);
-        ((PalettizedSection) section).palettized$setStates(states, states.countPaletteValues());
+        ((PalettizedSection) section).palettized$setStates(states);
     }
 
     static int[] writeInts(PalettizedArray states, StateCodec codec) {
         final int HEADER_INTS = 3;
         final int ENTRY_INTS = 3;
+        // a save writes a counts length of 0 and no counts
+        final int NO_COUNTS_INTS = 1;
+        final int NO_COUNTS = 0;
         PackedStates packed = PackedStates.pack(states);
-        int[] counts = packed.countEntries();
         int[] words = packed.indices.copyWordHalves();
-        int[] ints = new int[HEADER_INTS + ENTRY_INTS * packed.palette.length + 1 + counts.length + words.length];
+        int[] ints = new int[HEADER_INTS + ENTRY_INTS * packed.palette.length + NO_COUNTS_INTS + words.length];
         int position = 0;
         ints[position++] = LAYOUT_VERSION;
         ints[position++] = packed.indices.getBits();
@@ -141,14 +146,13 @@ public final class PalettizedFormat {
             ints[position++] = codec.getMetadata(value);
             ints[position++] = 0;
         }
-        ints[position++] = counts.length;
-        System.arraycopy(counts, 0, ints, position, counts.length);
-        System.arraycopy(words, 0, ints, position + counts.length, words.length);
+        ints[position++] = NO_COUNTS;
+        System.arraycopy(words, 0, ints, position, words.length);
         return ints;
     }
 
     /** @throws IllegalArgumentException if the ints are damaged or of another layout version */
-    static ReadStates readInts(int[] ints, StateCodec codec, @Nullable IntFunction<Object> resolver) {
+    static PalettizedArray readInts(int[] ints, StateCodec codec, @Nullable IntFunction<Object> resolver) {
         IntReader reader = new IntReader(ints);
         int version = reader.next();
         if (version != LAYOUT_VERSION) {
@@ -159,9 +163,10 @@ public final class PalettizedFormat {
         for (int i = 0; i < palette.length; i++) {
             palette[i] = decodeEntry(reader.next(), reader.next(), reader.next(), codec);
         }
-        int[] counts = reader.nextWithLength();
+        // a load skips the counts
+        reader.next(reader.next());
         int[] words = reader.next(countWordHalves(bits));
-        return new ReadStates(unpackStates(bits, palette, words, resolver), counts);
+        return unpackStates(bits, palette, words, resolver);
     }
 
     static void writePacketStates(PalettizedArray states, StateCodec codec, ByteBuffer buffer) {
@@ -259,12 +264,6 @@ public final class PalettizedFormat {
         return PalettizedArray.copyOf(values, resolver);
     }
 
-    // counts of another palette size are from a damaged save, and the section counts its blocks
-    @Nullable
-    private static int[] matchCounts(PalettizedArray states, @Nullable int[] counts) {
-        return counts != null && counts.length == states.getPaletteSize() ? counts : null;
-    }
-
     private static void writeVarInt(int value, ByteBuffer buffer) {
         while ((value & ~0x7F) != 0) {
             buffer.put((byte) (value & 0x7F | 0x80));
@@ -285,20 +284,6 @@ public final class PalettizedFormat {
             if (shift >= MAX_SHIFT) {
                 throw new IllegalArgumentException("A VarInt longer than 5 bytes (expected at most 5)");
             }
-        }
-    }
-
-    /** The states and palette counts of a section, as {@link #readInts} reads them. */
-    static final class ReadStates {
-
-        final PalettizedArray states;
-        // null where the save doesn't have counts
-        @Nullable
-        final int[] counts;
-
-        ReadStates(PalettizedArray states, @Nullable int[] counts) {
-            this.states = states;
-            this.counts = counts;
         }
     }
 
@@ -343,21 +328,6 @@ public final class PalettizedFormat {
             }
             return new PackedStates(Arrays.copyOf(distinct, indices.size()), PalettizedArray.copyOf(values, null));
         }
-
-        /** Returns the number of entries with each palette index. */
-        int[] countEntries() {
-            int[] counts = indices.countPaletteValues();
-            if (counts != null) {
-                return counts;
-            }
-            counts = new int[palette.length];
-            int[] values = new int[PalettizedSection.SIZE];
-            indices.copyValues(values);
-            for (int value : values) {
-                counts[value]++;
-            }
-            return counts;
-        }
     }
 
     /** Reads the ints of a section tag in order, and rejects a read past the end. */
@@ -372,13 +342,6 @@ public final class PalettizedFormat {
 
         int next() {
             return next(1)[0];
-        }
-
-        // a length of 0 stands for null
-        @Nullable
-        int[] nextWithLength() {
-            int length = next();
-            return length == 0 ? null : next(length);
         }
 
         /** @throws IllegalArgumentException if {@code count} is negative or reaches past the end */

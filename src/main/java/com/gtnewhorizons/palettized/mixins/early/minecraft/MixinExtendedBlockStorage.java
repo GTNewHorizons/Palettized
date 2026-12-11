@@ -1,7 +1,5 @@
 package com.gtnewhorizons.palettized.mixins.early.minecraft;
 
-import javax.annotation.Nullable;
-
 import net.minecraft.block.Block;
 import net.minecraft.init.Blocks;
 import net.minecraft.world.chunk.NibbleArray;
@@ -65,34 +63,35 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     }
 
     @Override
-    public void palettized$setStates(PalettizedArray states, @Nullable int[] paletteCounts) {
+    public void palettized$setStates(PalettizedArray states) {
         palettized$states = states;
-        if (paletteCounts != null) {
-            palettized$countBlocksByPalette(paletteCounts);
+        if (states.getPaletteSize() > 0) {
+            palettized$countBlocksByPalette();
         } else {
-            palettized$countBlocks();
+            palettized$countEveryBlock();
         }
     }
 
+    // a section usually has one air state and few randomly ticking states, so only the entries of those states are
+    // counted. An entry with an index past the palette, from a damaged save, reads as air and counts as a block
     @Unique
-    private void palettized$countBlocksByPalette(int[] paletteCounts) {
-        int blocks = 0;
+    private void palettized$countBlocksByPalette() {
+        int airBlocks = 0;
         int tickingBlocks = 0;
-        for (int i = 0; i < paletteCounts.length; i++) {
+        for (int i = 0; i < palettized$states.getPaletteSize(); i++) {
             Block block = ((BlockState) palettized$states.getPaletteObject(i)).getBlock();
-            if (block != Blocks.air) {
-                blocks += paletteCounts[i];
-                if (block.getTickRandomly()) {
-                    tickingBlocks += paletteCounts[i];
-                }
+            if (block == Blocks.air) {
+                airBlocks += palettized$states.countEntriesWithIndex(i);
+            } else if (block.getTickRandomly()) {
+                tickingBlocks += palettized$states.countEntriesWithIndex(i);
             }
         }
-        blockRefCount = blocks;
+        blockRefCount = SIZE - airBlocks;
         tickRefCount = tickingBlocks;
     }
 
     @Unique
-    private void palettized$countBlocks() {
+    private void palettized$countEveryBlock() {
         int blocks = 0;
         int tickingBlocks = 0;
         for (int i = 0; i < SIZE; i++) {

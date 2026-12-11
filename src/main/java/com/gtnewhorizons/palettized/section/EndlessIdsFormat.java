@@ -38,7 +38,7 @@ public enum EndlessIdsFormat {
         @Override
         void setArray(PalettizedSection section, PalettizedArray array) {
             PalettizedArray metadata = SectionStates.copyMetadata(section.palettized$getStates());
-            section.palettized$setStates(SectionStates.joinStates(array, metadata), null);
+            section.palettized$setStates(SectionStates.joinStates(array, metadata));
         }
     },
     METADATA(new String[] { "Data", "Data1High", "Data2" }, new int[] { 4, 4, 8 }, "Data16", 1) {
@@ -51,7 +51,7 @@ public enum EndlessIdsFormat {
         @Override
         void setArray(PalettizedSection section, PalettizedArray array) {
             PalettizedArray blockIds = SectionStates.copyBlockIds(section.palettized$getStates());
-            section.palettized$setStates(SectionStates.joinStates(blockIds, array), null);
+            section.palettized$setStates(SectionStates.joinStates(blockIds, array));
         }
     };
 
@@ -80,7 +80,7 @@ public enum EndlessIdsFormat {
         int[] metadata = new int[PalettizedSection.SIZE];
         BLOCK_IDS.readValues(sectionTag, blockIds);
         METADATA.readValues(sectionTag, metadata);
-        ((PalettizedSection) section).palettized$setStates(SectionStates.joinStates(blockIds, metadata), null);
+        ((PalettizedSection) section).palettized$setStates(SectionStates.joinStates(blockIds, metadata));
     }
 
     abstract PalettizedArray getArray(PalettizedSection section);

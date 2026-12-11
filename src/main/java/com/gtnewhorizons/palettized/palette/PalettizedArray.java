@@ -323,27 +323,32 @@ public final class PalettizedArray {
     }
 
     /**
-     * Returns the number of entries with each palette value, in palette order, or null where the words store the
-     * values themselves.
+     * Returns the number of entries with palette index {@code paletteIndex}.
+     *
+     * @throws IllegalStateException if the words store the values themselves
      */
-    @Nullable
-    public int[] countPaletteValues() {
+    public int countEntriesWithIndex(int paletteIndex) {
         if (palette == null) {
-            return null;
+            throw new IllegalStateException(
+                "An array of " + bits + " bits whose words store the values themselves (expected a palette)");
         }
-        int[] counts = new int[paletteSize];
         if (bits == 0) {
-            counts[0] = size;
-            return counts;
+            return paletteIndex == 0 ? size : 0;
         }
-        if (bits <= 2) {
-            countByBitCount(counts);
-        } else if (bits == 4) {
-            countNibbles(counts);
-        } else {
-            countEntries(counts);
+        // a word XOR copies of the index has a zero field at each entry with the index. The shifts fold the bits of
+        // each field into the field's lowest bit, and Long.bitCount() counts the fields whose lowest bit stays 0
+        long lowestBits = Long.divideUnsigned(-1L, mask);
+        long pattern = paletteIndex * lowestBits;
+        int count = 0;
+        for (long word : words) {
+            long differences = word ^ pattern;
+            for (int shift = 1; shift < bits; shift <<= 1) {
+                differences |= differences >>> shift;
+            }
+            count += Long.bitCount(~differences & lowestBits);
         }
-        return counts;
+        // the unused fields of the last word are index 0
+        return paletteIndex == 0 ? count - (words.length * valuesPerWord - size) : count;
     }
 
     /** Returns the number of words that {@link #copyWordHalves} gives for {@code size} entries of {@code bits}. */
@@ -458,64 +463,6 @@ public final class PalettizedArray {
         paletteIndex = new PaletteIndex(palette.length);
         for (int i = 0; i < paletteSize; i++) {
             paletteIndex.put(palette[i], i);
-        }
-    }
-
-    // counts the entries of each index with Long.bitCount over whole words. Unused fields of the last word hold index
-    // 0, so index 0 is the remainder of the entries
-    private void countByBitCount(int[] counts) {
-        final long LOW_BITS = 0x5555555555555555L;
-        int[] indexCounts = new int[1 << bits];
-        for (long word : words) {
-            if (bits == 1) {
-                indexCounts[1] += Long.bitCount(word);
-            } else {
-                long low = word & LOW_BITS;
-                long high = word >>> 1 & LOW_BITS;
-                indexCounts[1] += Long.bitCount(low & ~high);
-                indexCounts[2] += Long.bitCount(high & ~low);
-                indexCounts[3] += Long.bitCount(low & high);
-            }
-        }
-        indexCounts[0] = size;
-        for (int i = 1; i < indexCounts.length; i++) {
-            indexCounts[0] -= indexCounts[i];
-        }
-        // an index past the palette is a value 0 from a damaged save, which the palette doesn't count
-        System.arraycopy(indexCounts, 0, counts, 0, Math.min(paletteSize, indexCounts.length));
-    }
-
-    // a word XOR 16 copies of an index has a zero nibble at each entry with the index. Long.bitCount() counts the zero
-    // nibbles
-    private void countNibbles(int[] counts) {
-        final long ONE_PER_NIBBLE = 0x1111111111111111L;
-        for (int index = 0; index < paletteSize; index++) {
-            long pattern = index * ONE_PER_NIBBLE;
-            int count = 0;
-            for (long word : words) {
-                long differences = word ^ pattern;
-                differences |= differences >>> 1;
-                differences |= differences >>> 2;
-                count += Long.bitCount(~differences & ONE_PER_NIBBLE);
-            }
-            counts[index] = count;
-        }
-        // the unused fields of the last word are index 0
-        counts[0] -= words.length * valuesPerWord - size;
-    }
-
-    private void countEntries(int[] counts) {
-        int entry = 0;
-        for (long word : words) {
-            int end = Math.min(entry + valuesPerWord, size);
-            for (int shift = 0; entry < end; entry++, shift += bits) {
-                int stored = (int) (word >>> shift) & mask;
-                // a damaged save can have an index past the palette. The entry reads as the value 0, and
-                // countEntries() skips the entry
-                if (stored < paletteSize) {
-                    counts[stored]++;
-                }
-            }
         }
     }
 
