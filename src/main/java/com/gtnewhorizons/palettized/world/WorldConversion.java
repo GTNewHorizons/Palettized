@@ -224,8 +224,8 @@ public final class WorldConversion {
         private static final int CHUNKS = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE;
         // a sector of chunk locations, then a sector of timestamps
         private static final int HEADER_SECTORS = 2;
-        // a location keeps the sector count in its low byte, and vanilla's RegionFile doesn't write a chunk of 256
-        // sectors or more
+        // a location keeps the sector count in its low byte. Hodgepodge saves a chunk of more sectors with the count
+        // 255, and reads the sector count from the record's length
         private static final int MAX_RECORD_SECTORS = 255;
         private static final int SECTOR_COUNT_BITS = 8;
         private static final int SECTOR_COUNT_MASK = 0xFF;
@@ -271,7 +271,6 @@ public final class WorldConversion {
             }
         }
 
-        /** @throws IOException if a record needs more sectors than a region location holds */
         private int writePackedCopy(FileChannel source) throws IOException {
             int convertedChunks = 0;
             int nextSector = HEADER_SECTORS;
@@ -288,19 +287,9 @@ public final class WorldConversion {
                     byte[] record = convertRecord(sectors, chunk);
                     convertedChunks += converted[chunk] ? 1 : 0;
                     int recordSectors = (record.length + SECTOR_BYTES - 1) / SECTOR_BYTES;
-                    if (recordSectors > MAX_RECORD_SECTORS) {
-                        throw new IOException(
-                            "Chunk " + chunk
-                                + " of "
-                                + regionFile
-                                + " takes "
-                                + recordSectors
-                                + " sectors (expected at most "
-                                + MAX_RECORD_SECTORS
-                                + ")");
-                    }
                     packed.write(ByteBuffer.wrap(record), (long) nextSector * SECTOR_BYTES);
-                    packedLocations[chunk] = nextSector << SECTOR_COUNT_BITS | recordSectors;
+                    packedLocations[chunk] = nextSector << SECTOR_COUNT_BITS
+                        | Math.min(recordSectors, MAX_RECORD_SECTORS);
                     nextSector += recordSectors;
                 }
                 long end = (long) nextSector * SECTOR_BYTES;
@@ -330,13 +319,24 @@ public final class WorldConversion {
             }
             int firstSector = location >>> SECTOR_COUNT_BITS;
             long start = (long) firstSector * SECTOR_BYTES;
-            int sectorBytes = (location & SECTOR_COUNT_MASK) * SECTOR_BYTES;
+            long sectorBytes = countSectors(source, location, start) * SECTOR_BYTES;
             if (firstSector < HEADER_SECTORS || start + sectorBytes > source.size()) {
                 tally.unreadableChunks.increment();
                 Palettized.LOG.debug("pass.chunk.outside file={} chunk={} location={}", regionFile, chunk, location);
                 return null;
             }
-            return readFully(source, start, sectorBytes).array();
+            return readFully(source, start, (int) sectorBytes).array();
+        }
+
+        // for a location with the count 255, Hodgepodge's RegionFile computes the sector count (length + 4) / 4096 + 1
+        // from the record's length
+        private static long countSectors(FileChannel source, int location, long start) throws IOException {
+            int sectorCount = location & SECTOR_COUNT_MASK;
+            if (sectorCount < MAX_RECORD_SECTORS || start + Integer.BYTES > source.size()) {
+                return sectorCount;
+            }
+            int length = readFully(source, start, Integer.BYTES).getInt();
+            return length > 0 ? ((long) length + Integer.BYTES) / SECTOR_BYTES + 1 : sectorCount;
         }
 
         /**
@@ -369,8 +369,15 @@ public final class WorldConversion {
             if (convertSections(chunkTag) == 0) {
                 return record;
             }
+            byte[] convertedRecord = writeRecord(chunkTag);
+            // only Hodgepodge's RegionFile reads a chunk of more than 255 sectors, so a chunk that fits in 255 sectors
+            // keeps its record
+            if (convertedRecord.length > MAX_RECORD_SECTORS * SECTOR_BYTES
+                && sectors.length <= MAX_RECORD_SECTORS * SECTOR_BYTES) {
+                return record;
+            }
             converted[chunk] = true;
-            return writeRecord(chunkTag);
+            return convertedRecord;
         }
 
         // the game generates a chunk again when the game can't read the chunk. The format doesn't change that, so the

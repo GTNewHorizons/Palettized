@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -14,7 +15,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Random;
 import java.util.stream.IntStream;
+import java.util.zip.DeflaterOutputStream;
 
 import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
@@ -36,6 +39,7 @@ class WorldConversionTest {
     private static final long SEED = 3;
     private static final int SECTOR_BYTES = 4096;
     private static final int CHUNKS = 1024;
+    private static final int SECTOR_COUNT_BITS = 8;
     // three corners of a region of 32 by 32 chunks, and one chunk inside the region
     private static final int[][] CHUNK_POSITIONS = { { 0, 0 }, { 31, 31 }, { 0, 31 }, { 17, 5 } };
 
@@ -104,6 +108,25 @@ class WorldConversionTest {
         assertEquals(1, conversion.unreadableChunks());
         assertEquals(CHUNK_POSITIONS.length - 1, conversion.rewrittenChunks());
         assertArrayEquals(damagedRecord, readRecord(regionFile, DAMAGED));
+    }
+
+    /**
+     * A chunk of more than 255 sectors with the count 255 in its location, as Hodgepodge saves one, keeps its whole
+     * record, and the other chunks of its region file convert.
+     */
+    @Test
+    void oversizedChunkKeepsItsWholeRecord(@TempDir Path saveDirectory) throws IOException {
+        final int[] OVERSIZED = { 5, 9 };
+        Path regionFile = saveDirectory.resolve("region/r.0.0.mca");
+        writeChunks(regionFile, 0);
+        byte[] oversizedRecord = appendOversizedChunk(regionFile, OVERSIZED);
+
+        WorldConversion.PassResult conversion = WorldConversion.convert(saveDirectory);
+
+        assertTrue(conversion.isComplete());
+        assertEquals(0, conversion.unreadableChunks());
+        assertEquals(CHUNK_POSITIONS.length, conversion.rewrittenChunks());
+        assertArrayEquals(oversizedRecord, readRecord(regionFile, OVERSIZED));
     }
 
     private static List<NBTTagCompound> writeChunks(Path regionFile, int seed) throws IOException {
@@ -198,10 +221,53 @@ class WorldConversionTest {
     }
 
     private static int findRecordStart(ByteBuffer file, int[] position) {
-        final int CHUNKS_PER_SIDE = 32;
-        final int SECTOR_COUNT_BITS = 8;
-        int location = file.getInt((position[0] + position[1] * CHUNKS_PER_SIDE) * Integer.BYTES);
+        int location = file.getInt(findLocationOffset(position));
         return (location >>> SECTOR_COUNT_BITS) * SECTOR_BYTES;
+    }
+
+    private static int findLocationOffset(int[] position) {
+        final int CHUNKS_PER_SIDE = 32;
+        return (position[0] + position[1] * CHUNKS_PER_SIDE) * Integer.BYTES;
+    }
+
+    /**
+     * Appends a chunk without sections whose record takes more than 255 sectors, and points the chunk's location at
+     * the record with the count 255. Returns the record. The filler bytes are random, so zlib can't shrink them.
+     */
+    private static byte[] appendOversizedChunk(Path regionFile, int[] position) throws IOException {
+        final int FILLER_BYTES = 256 * SECTOR_BYTES;
+        final int OVERSIZED_COUNT = 255;
+        final byte ZLIB = 2;
+        byte[] filler = new byte[FILLER_BYTES];
+        new Random(SEED).nextBytes(filler);
+        NBTTagCompound level = new NBTTagCompound();
+        level.setInteger("xPos", position[0]);
+        level.setInteger("zPos", position[1]);
+        level.setByteArray("Filler", filler);
+        NBTTagCompound chunkTag = new NBTTagCompound();
+        chunkTag.setTag("Level", level);
+        ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+        try (DataOutputStream out = new DataOutputStream(new DeflaterOutputStream(compressed))) {
+            CompressedStreamTools.write(chunkTag, out);
+        }
+        byte[] data = compressed.toByteArray();
+        byte[] record = ByteBuffer.allocate(Integer.BYTES + 1 + data.length)
+            .putInt(data.length + 1)
+            .put(ZLIB)
+            .put(data)
+            .array();
+
+        // vanilla's RegionFile allocates (length + 5) / 4096 + 1 sectors for a chunk of length bytes
+        long startSector = (Files.size(regionFile) + SECTOR_BYTES - 1) / SECTOR_BYTES;
+        long sectors = (data.length + 5) / SECTOR_BYTES + 1;
+        try (RandomAccessFile file = new RandomAccessFile(regionFile.toFile(), "rw")) {
+            file.setLength((startSector + sectors) * SECTOR_BYTES);
+            file.seek(startSector * SECTOR_BYTES);
+            file.write(record);
+            file.seek(findLocationOffset(position));
+            file.writeInt((int) startSector << SECTOR_COUNT_BITS | OVERSIZED_COUNT);
+        }
+        return record;
     }
 
     private static NBTTagCompound convertSections(NBTTagCompound chunkTag) {
