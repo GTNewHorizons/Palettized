@@ -16,6 +16,10 @@ import cpw.mods.fml.relauncher.IFMLLoadingPlugin;
  */
 @IFMLLoadingPlugin.MCVersion("1.7.10")
 @IFMLLoadingPlugin.TransformerExclusions({ "com.gtnewhorizons.palettized.core" })
+// FML adds the containers of coremods in the order of their sorting index and calls their readData() in that order.
+// ChunkAPI's coremod has the index 0, and ChunkAPI's readData() backs up a world with changed managers, so the backup
+// has the world before the conversion pass
+@IFMLLoadingPlugin.SortingIndex(1)
 public class PalettizedCore implements IFMLLoadingPlugin, IEarlyMixinLoader {
 
     @Override

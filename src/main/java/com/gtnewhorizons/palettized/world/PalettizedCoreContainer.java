@@ -2,7 +2,6 @@ package com.gtnewhorizons.palettized.world;
 
 import java.nio.file.Path;
 import java.util.Collections;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -21,8 +20,6 @@ import cpw.mods.fml.common.DummyModContainer;
 import cpw.mods.fml.common.LoadController;
 import cpw.mods.fml.common.ModMetadata;
 import cpw.mods.fml.common.WorldAccessContainer;
-import cpw.mods.fml.common.versioning.ArtifactVersion;
-import cpw.mods.fml.common.versioning.DefaultArtifactVersion;
 
 /**
  * Signs level.dat once the world's sections have palettes. When a world loads without the signature,
@@ -53,13 +50,6 @@ public class PalettizedCoreContainer extends DummyModContainer implements WorldA
     @Override
     public boolean registerBus(EventBus bus, LoadController controller) {
         return true;
-    }
-
-    // FML calls readData() in the order of the mod list, and the dependency puts this container after ChunkAPI's.
-    // ChunkAPI's readData() backs up a world with changed managers, so the backup has the world before the pass
-    @Override
-    public List<ArtifactVersion> getDependencies() {
-        return Collections.singletonList(new DefaultArtifactVersion("chunkapicore", true));
     }
 
     @Override
