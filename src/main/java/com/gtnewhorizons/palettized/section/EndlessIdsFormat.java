@@ -36,6 +36,11 @@ public enum EndlessIdsFormat {
         }
 
         @Override
+        void copyStateValues(PalettizedArray states, int[] values) {
+            SectionStates.copyBlockIds(states, values);
+        }
+
+        @Override
         void setArray(PalettizedSection section, PalettizedArray array) {
             PalettizedArray metadata = SectionStates.copyMetadata(section.palettized$getStates());
             section.palettized$setStates(SectionStates.joinStates(array, metadata));
@@ -46,6 +51,11 @@ public enum EndlessIdsFormat {
         @Override
         PalettizedArray getArray(PalettizedSection section) {
             return SectionStates.copyMetadata(section.palettized$getStates());
+        }
+
+        @Override
+        void copyStateValues(PalettizedArray states, int[] values) {
+            SectionStates.copyMetadata(states, values);
         }
 
         @Override
@@ -86,6 +96,9 @@ public enum EndlessIdsFormat {
     abstract PalettizedArray getArray(PalettizedSection section);
 
     abstract void setArray(PalettizedSection section, PalettizedArray array);
+
+    /** Overwrites {@code values} with the block ID or the metadata of each entry of {@code states}. */
+    abstract void copyStateValues(PalettizedArray states, int[] values);
 
     public void writeNbt(ExtendedBlockStorage section, NBTTagCompound sectionTag) {
         writeNbt(getArray((PalettizedSection) section), sectionTag);
@@ -204,18 +217,18 @@ public enum EndlessIdsFormat {
         return PalettizedArray.copyOf(values, null);
     }
 
-    /** Returns the packet flag of the layers that the values of {@code array} need. */
-    public int computeFlag(PalettizedArray array) {
+    /** Returns the packet flag of the layers that the entries of {@code states} need. */
+    public int computeFlag(PalettizedArray states) {
         int[] values = VALUES.get();
-        array.copyValues(values);
+        copyStateValues(states, values);
         return oneLayerFlag + countLayers(values) - 1;
     }
 
-    /** Returns layer {@code layer} of the values of {@code array}, or null when no value reaches the layer. */
+    /** Returns layer {@code layer} of the entries of {@code states}, or null when no entry reaches the layer. */
     @Nullable
-    public byte[] copyLayer(PalettizedArray array, int layer) {
+    public byte[] copyLayer(PalettizedArray states, int layer) {
         int[] values = VALUES.get();
-        array.copyValues(values);
+        copyStateValues(states, values);
         if (layer >= countLayers(values)) {
             return null;
         }

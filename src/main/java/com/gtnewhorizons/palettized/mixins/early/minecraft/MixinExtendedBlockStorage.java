@@ -18,7 +18,6 @@ import com.falsepattern.endlessids.mixin.helpers.SubChunkBlockHook;
 import com.gtnewhorizons.palettized.palette.PalettizedArray;
 import com.gtnewhorizons.palettized.section.EndlessIdsFormat;
 import com.gtnewhorizons.palettized.section.PalettizedSection;
-import com.gtnewhorizons.palettized.section.SectionStates;
 import com.gtnewhorizons.palettized.state.BlockState;
 import com.gtnewhorizons.palettized.state.BlockStates;
 
@@ -281,53 +280,49 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
 
     @Override
     public int eid$getBlockMask() {
-        return EndlessIdsFormat.BLOCK_IDS.computeFlag(SectionStates.copyBlockIds(palettized$states));
+        return EndlessIdsFormat.BLOCK_IDS.computeFlag(palettized$states);
     }
 
     @Override
     public int eid$getMetadataMask() {
-        return EndlessIdsFormat.METADATA.computeFlag(SectionStates.copyMetadata(palettized$states));
+        return EndlessIdsFormat.METADATA.computeFlag(palettized$states);
     }
 
     // EndlessIDs' arrays, as copies. A write to a copy doesn't reach the palette
 
     @Override
     public byte[] eid$getB1() {
-        return EndlessIdsFormat.BLOCK_IDS.copyLayer(SectionStates.copyBlockIds(palettized$states), 0);
+        return EndlessIdsFormat.BLOCK_IDS.copyLayer(palettized$states, 0);
     }
 
     @Override
     public NibbleArray eid$getB2Low() {
-        return palettized$wrapNibbles(
-            EndlessIdsFormat.BLOCK_IDS.copyLayer(SectionStates.copyBlockIds(palettized$states), 1));
+        return palettized$wrapNibbles(EndlessIdsFormat.BLOCK_IDS.copyLayer(palettized$states, 1));
     }
 
     @Override
     public NibbleArray eid$getB2High() {
-        return palettized$wrapNibbles(
-            EndlessIdsFormat.BLOCK_IDS.copyLayer(SectionStates.copyBlockIds(palettized$states), 2));
+        return palettized$wrapNibbles(EndlessIdsFormat.BLOCK_IDS.copyLayer(palettized$states, 2));
     }
 
     @Override
     public byte[] eid$getB3() {
-        return EndlessIdsFormat.BLOCK_IDS.copyLayer(SectionStates.copyBlockIds(palettized$states), 3);
+        return EndlessIdsFormat.BLOCK_IDS.copyLayer(palettized$states, 3);
     }
 
     @Override
     public NibbleArray eid$getM1Low() {
-        return palettized$wrapNibbles(
-            EndlessIdsFormat.METADATA.copyLayer(SectionStates.copyMetadata(palettized$states), 0));
+        return palettized$wrapNibbles(EndlessIdsFormat.METADATA.copyLayer(palettized$states, 0));
     }
 
     @Override
     public NibbleArray eid$getM1High() {
-        return palettized$wrapNibbles(
-            EndlessIdsFormat.METADATA.copyLayer(SectionStates.copyMetadata(palettized$states), 1));
+        return palettized$wrapNibbles(EndlessIdsFormat.METADATA.copyLayer(palettized$states, 1));
     }
 
     @Override
     public byte[] eid$getM2() {
-        return EndlessIdsFormat.METADATA.copyLayer(SectionStates.copyMetadata(palettized$states), 2);
+        return EndlessIdsFormat.METADATA.copyLayer(palettized$states, 2);
     }
 
     @Unique

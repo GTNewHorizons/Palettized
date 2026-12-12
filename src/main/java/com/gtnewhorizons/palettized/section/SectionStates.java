@@ -22,6 +22,16 @@ public final class SectionStates {
         return copyComponent(states, BlockState::getMetadata);
     }
 
+    /** Overwrites {@code blockIds} with the block ID of each entry of {@code states}. */
+    public static void copyBlockIds(PalettizedArray states, int[] blockIds) {
+        copyComponent(states, blockIds, BlockState::getBlockId);
+    }
+
+    /** Overwrites {@code metadata} with the metadata of each entry of {@code states}. */
+    public static void copyMetadata(PalettizedArray states, int[] metadata) {
+        copyComponent(states, metadata, BlockState::getMetadata);
+    }
+
     public static PalettizedArray joinStates(PalettizedArray blockIds, PalettizedArray metadata) {
         int[] blockIdValues = new int[PalettizedSection.SIZE];
         int[] metadataValues = new int[PalettizedSection.SIZE];
@@ -49,6 +59,11 @@ public final class SectionStates {
 
     private static PalettizedArray copyComponent(PalettizedArray states, ToIntFunction<BlockState> component) {
         int[] values = new int[PalettizedSection.SIZE];
+        copyComponent(states, values, component);
+        return PalettizedArray.copyOf(values, null);
+    }
+
+    private static void copyComponent(PalettizedArray states, int[] values, ToIntFunction<BlockState> component) {
         states.copyValues(values);
         int previousStateId = -1;
         int previousValue = 0;
@@ -59,6 +74,5 @@ public final class SectionStates {
             }
             values[i] = previousValue;
         }
-        return PalettizedArray.copyOf(values, null);
     }
 }
