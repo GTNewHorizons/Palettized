@@ -240,8 +240,8 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         }
     }
 
-    // EndlessIDs' block access, which other mods call. Like EndlessIDs' versions, eid$setID() and eid$setMetadata()
-    // don't count blocks
+    // other mods call EndlessIDs' block access. `removeInvalidBlocks()` doesn't recount, so `eid$setID()` updates the
+    // block counts
 
     @Override
     public int eid$getID(int x, int y, int z) {
@@ -252,7 +252,10 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     public void eid$setID(int x, int y, int z, int id) {
         int index = y << 8 | z << 4 | x;
         BlockState oldState = palettized$getState(index);
-        palettized$putState(index, BlockStates.getState(id & BlockStates.MAX_BLOCK_ID, oldState.getMetadata()));
+        palettized$replaceState(
+            index,
+            oldState,
+            BlockStates.getState(id & BlockStates.MAX_BLOCK_ID, oldState.getMetadata()));
     }
 
     @Override
