@@ -41,13 +41,18 @@ class PalettizedFormatTest {
         assertArrayEquals(metadata, TestSections.decodeMetadata(readStates, read));
     }
 
-    /** Converting a section tag replaces EndlessIDs' block tags with a palette of the same pairs. */
-    @ParameterizedTest
-    @MethodSource("com.gtnewhorizons.palettized.section.TestSections#valuePools")
-    void conversionKeepsTheBlocksAndTheOtherTags(int distinctValues, int maxValue) {
+    /**
+     * Converting a section tag replaces EndlessIDs' block tags with a palette of the same pairs, and
+     * {@link PalettizedFormat#readBlockIds} reads back the block IDs. The section has more than 256 pairs, so the
+     * palette
+     * takes the 16-bit layout. {@link #savedIntsReadBackTheSectionWritten} covers the other layouts.
+     */
+    @Test
+    void conversionKeepsTheBlocksAndTheOtherTags() {
         final int SECTION_Y = 3;
-        int[] blockIds = TestSections.generateValues(SEED, distinctValues, maxValue);
-        int[] metadata = TestSections.generateValues(SEED, distinctValues, TestSections.MAX_METADATA);
+        final int DISTINCT_VALUES = 1000;
+        int[] blockIds = TestSections.generateValues(SEED, DISTINCT_VALUES, TestSections.MAX_BLOCK_ID);
+        int[] metadata = TestSections.generateValues(SEED, DISTINCT_VALUES, TestSections.MAX_METADATA);
         NBTTagCompound sectionTag = TestSections.createEndlessIdsSection(SECTION_Y, blockIds, metadata);
         byte[] light = sectionTag.getByteArray("BlockLight")
             .clone();
@@ -59,6 +64,7 @@ class PalettizedFormatTest {
             .readInts(sectionTag.getIntArray(PalettizedFormat.TAG), readStates, null);
         assertArrayEquals(blockIds, TestSections.decodeBlockIds(readStates, read));
         assertArrayEquals(metadata, TestSections.decodeMetadata(readStates, read));
+        assertArrayEquals(blockIds, PalettizedFormat.readBlockIds(sectionTag));
         int[] air = new int[PalettizedSection.SIZE];
         assertArrayEquals(air, TestSections.readEndlessIdsValues(EndlessIdsFormat.BLOCK_IDS, sectionTag));
         assertArrayEquals(air, TestSections.readEndlessIdsValues(EndlessIdsFormat.METADATA, sectionTag));
@@ -96,35 +102,6 @@ class PalettizedFormatTest {
         assertArrayEquals(blockIds, TestSections.decodeBlockIds(readStates, read));
         assertArrayEquals(metadata, TestSections.decodeMetadata(readStates, read));
         assertEquals(position, buffer.position());
-    }
-
-    /**
-     * The count of a palette index is the number of entries with the index's palette value, in a pass for the index
-     * and in one pass for every index. An array whose words store the values themselves has no palette index to count.
-     */
-    @ParameterizedTest
-    @MethodSource("com.gtnewhorizons.palettized.section.TestSections#valuePools")
-    void entriesWithIndexAreTheEntriesOfThatPaletteValue(int distinctValues, int maxValue) {
-        int[] values = TestSections.generateValues(SEED, distinctValues, maxValue);
-        PalettizedArray array = PalettizedArray.copyOf(values, null);
-
-        int[] palette = array.copyPalette();
-
-        if (palette == null) {
-            assertThrows(IllegalStateException.class, () -> array.countEntriesWithIndex(0));
-            assertThrows(IllegalStateException.class, () -> array.countEntriesPerIndex(new int[1]));
-            return;
-        }
-        int[] counts = new int[1 << array.getBits()];
-        array.countEntriesPerIndex(counts);
-        for (int i = 0; i < palette.length; i++) {
-            int entries = 0;
-            for (int value : values) {
-                entries += value == palette[i] ? 1 : 0;
-            }
-            assertEquals(entries, array.countEntriesWithIndex(i));
-            assertEquals(entries, counts[i]);
-        }
     }
 
     /** An index past the palette reads as the state value 0. The game's state value 0 is air. */

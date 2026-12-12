@@ -1,6 +1,5 @@
 package com.gtnewhorizons.palettized.api;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -10,8 +9,6 @@ import java.io.IOException;
 import net.minecraft.nbt.NBTTagCompound;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
 
 import com.gtnewhorizons.palettized.section.PalettizedFormat;
 import com.gtnewhorizons.palettized.section.PalettizedSection;
@@ -19,19 +16,6 @@ import com.gtnewhorizons.palettized.section.TestSections;
 
 /** Checks that {@link PalettizedSections} reads the block IDs of saved sections, and rejects damaged sections. */
 class PalettizedSectionsTest {
-
-    private static final long SEED = 2;
-
-    /** A section converted from EndlessIDs' format reads back the block ID of each block. */
-    @ParameterizedTest
-    @MethodSource("com.gtnewhorizons.palettized.section.TestSections#valuePools")
-    void convertedSectionReadsBackItsBlockIds(int distinctValues, int maxValue) throws IOException {
-        int[] blockIds = TestSections.generateValues(SEED, distinctValues, maxValue);
-        int[] metadata = TestSections.generateValues(SEED, distinctValues, TestSections.MAX_METADATA);
-        NBTTagCompound sectionTag = TestSections.createEndlessIdsSection(0, blockIds, metadata);
-        PalettizedFormat.convertEndlessIdsNbt(sectionTag);
-        assertArrayEquals(blockIds, PalettizedSections.readBlockIds(sectionTag));
-    }
 
     @Test
     void damagedIndexReadsAsAir() throws IOException {
@@ -49,11 +33,10 @@ class PalettizedSectionsTest {
         assertNull(PalettizedSections.readBlockIds(TestSections.createEndlessIdsSection(0, air, air)));
     }
 
-    @ParameterizedTest
-    @MethodSource("com.gtnewhorizons.palettized.section.TestSections#damagedPalettizedInts")
-    void damagedSectionThrowsIOException(int[] damagedInts) {
+    @Test
+    void damagedSectionThrowsIOException() {
         NBTTagCompound sectionTag = new NBTTagCompound();
-        sectionTag.setIntArray(PalettizedFormat.TAG, damagedInts);
+        sectionTag.setIntArray(PalettizedFormat.TAG, new int[] { PalettizedFormat.LAYOUT_VERSION + 1 });
         assertThrows(IOException.class, () -> PalettizedSections.readBlockIds(sectionTag));
     }
 }

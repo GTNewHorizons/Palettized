@@ -10,6 +10,7 @@ import net.minecraft.nbt.NBTTagCompound;
 import org.junit.jupiter.params.provider.Arguments;
 
 import com.gtnewhorizons.palettized.palette.PalettizedArray;
+import com.gtnewhorizons.palettized.palette.TestArrays;
 
 /** Generates the values and the saved tags of sections for tests. */
 public final class TestSections {
@@ -19,13 +20,9 @@ public final class TestSections {
 
     private TestSections() {}
 
-    /**
-     * Returns pools of distinct values at the sizes where the bits change, and past a full palette. Each pool of two or
-     * more values has 0 and {@code maxValue}.
-     */
     public static Stream<Arguments> valuePools() {
-        return Stream.of(1, 2, 3, 4, 5, 16, 17, 256, 257, 1000)
-            .flatMap(count -> Stream.of(Arguments.of(count, 0xFFF), Arguments.of(count, MAX_BLOCK_ID)));
+        final int SMALL_MAX_VALUE = 0xFFF;
+        return TestArrays.createValuePools(SMALL_MAX_VALUE, MAX_BLOCK_ID);
     }
 
     /**

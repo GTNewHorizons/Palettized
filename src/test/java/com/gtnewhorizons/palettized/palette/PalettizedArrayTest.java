@@ -3,6 +3,7 @@ package com.gtnewhorizons.palettized.palette;
 import static com.gtnewhorizons.palettized.palette.TestArrays.readValues;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
@@ -26,39 +27,22 @@ class PalettizedArrayTest {
     private static final int SECTION_SIZE = 4096;
     private static final long SEED = 1;
 
-    /**
-     * Returns pools of distinct values at the sizes where the layout changes:
-     * <ul>
-     * <li>one value</li>
-     * <li>a full palette of 1, 4, and 8 bits</li>
-     * <li>one value past each full palette</li>
-     * <li>a pool that needs the words to store the values themselves</li>
-     * </ul>
-     * Each pool of two or more values has 0 and {@code maxValue}.
-     */
     static Stream<Arguments> valuePools() {
         final int SMALL_MAX_VALUE = 1 << 12;
-        return Stream.of(1, 2, 3, 16, 17, 256, 257, 1000)
-            .flatMap(count -> Stream.of(Arguments.of(count, SMALL_MAX_VALUE), Arguments.of(count, Integer.MAX_VALUE)));
+        return TestArrays.createValuePools(SMALL_MAX_VALUE, Integer.MAX_VALUE);
     }
 
     @ParameterizedTest
     @MethodSource("valuePools")
     void getReturnsTheLastValueSet(int distinctValues, int maxValue) {
-        final int WRITES = 20_000;
         Random random = new Random(SEED + Objects.hash(distinctValues, maxValue));
         int[] pool = pickDistinct(random, distinctValues, maxValue);
         int[] expected = new int[SECTION_SIZE];
         Arrays.fill(expected, pool[0]);
         PalettizedArray array = new PalettizedArray(SECTION_SIZE, pool[0], Integer::valueOf);
 
-        for (int write = 0; write < WRITES; write++) {
-            int index = random.nextInt(SECTION_SIZE);
-            int value = pool[random.nextInt(pool.length)];
-            assertEquals(expected[index], array.get(index));
-            array = array.set(index, value);
-            expected[index] = value;
-        }
+        array = writeRandomValues(random, array, expected, pool);
+
         for (int i = 0; i < SECTION_SIZE; i++) {
             assertEquals(expected[i], array.get(i));
             assertEquals(Integer.valueOf(expected[i]), array.getObject(i));
@@ -68,23 +52,14 @@ class PalettizedArrayTest {
     @ParameterizedTest
     @MethodSource("valuePools")
     void arrayBuiltFromValuesReturnsThemAndTakesWrites(int distinctValues, int maxValue) {
-        final int WRITES = 20_000;
         Random random = new Random(SEED + Objects.hash(distinctValues, maxValue));
         int[] pool = pickDistinct(random, distinctValues, maxValue);
-        int[] expected = new int[SECTION_SIZE];
-        for (int i = 0; i < SECTION_SIZE; i++) {
-            expected[i] = pool[i % pool.length];
-        }
+        int[] expected = fillFromPool(pool);
         PalettizedArray array = PalettizedArray.copyOf(expected.clone(), Integer::valueOf);
 
         assertArrayEquals(expected, readValues(array, SECTION_SIZE));
-        for (int write = 0; write < WRITES; write++) {
-            int index = random.nextInt(SECTION_SIZE);
-            int value = pool[random.nextInt(pool.length)];
-            assertEquals(expected[index], array.get(index));
-            array = array.set(index, value);
-            expected[index] = value;
-        }
+        array = writeRandomValues(random, array, expected, pool);
+
         assertArrayEquals(expected, readValues(array, SECTION_SIZE));
         for (int i = 0; i < SECTION_SIZE; i++) {
             assertEquals(Integer.valueOf(expected[i]), array.getObject(i));
@@ -97,10 +72,7 @@ class PalettizedArrayTest {
         final int WRITES = 20_000;
         Random random = new Random(SEED + Objects.hash(distinctValues, maxValue));
         int[] pool = pickDistinct(random, distinctValues, maxValue);
-        int[] expected = new int[SECTION_SIZE];
-        for (int i = 0; i < SECTION_SIZE; i++) {
-            expected[i] = pool[i % pool.length];
-        }
+        int[] expected = fillFromPool(pool);
         // one object per value, so identity matches value
         Map<Integer, Object> objectOfValue = new HashMap<>();
         PalettizedArray array = PalettizedArray
@@ -116,6 +88,40 @@ class PalettizedArrayTest {
             expected[index] = expected[from];
         }
         assertArrayEquals(expected, readValues(array, SECTION_SIZE));
+    }
+
+    /**
+     * The count of a palette index is the number of entries with the index's palette value, in a pass for the index
+     * and in one pass for every index. An array whose words store the values themselves has no palette index to count.
+     */
+    @ParameterizedTest
+    @MethodSource("valuePools")
+    void entriesWithIndexAreTheEntriesOfThatPaletteValue(int distinctValues, int maxValue) {
+        Random random = new Random(SEED + Objects.hash(distinctValues, maxValue));
+        int[] pool = pickDistinct(random, distinctValues, maxValue);
+        int[] values = new int[SECTION_SIZE];
+        for (int i = 0; i < SECTION_SIZE; i++) {
+            values[i] = pool[random.nextInt(pool.length)];
+        }
+        PalettizedArray array = PalettizedArray.copyOf(values, null);
+
+        int[] palette = array.copyPalette();
+
+        if (palette == null) {
+            assertThrows(IllegalStateException.class, () -> array.countEntriesWithIndex(0));
+            assertThrows(IllegalStateException.class, () -> array.countEntriesPerIndex(new int[1]));
+            return;
+        }
+        int[] counts = new int[1 << array.getBits()];
+        array.countEntriesPerIndex(counts);
+        for (int i = 0; i < palette.length; i++) {
+            int entries = 0;
+            for (int value : values) {
+                entries += value == palette[i] ? 1 : 0;
+            }
+            assertEquals(entries, array.countEntriesWithIndex(i));
+            assertEquals(entries, counts[i]);
+        }
     }
 
     @Test
@@ -174,6 +180,32 @@ class PalettizedArrayTest {
             .limit(count)
             .mapToInt(Integer::intValue)
             .toArray();
+    }
+
+    /** Returns entries that take the values of {@code pool} in turn. */
+    private static int[] fillFromPool(int[] pool) {
+        int[] values = new int[SECTION_SIZE];
+        for (int i = 0; i < SECTION_SIZE; i++) {
+            values[i] = pool[i % pool.length];
+        }
+        return values;
+    }
+
+    /**
+     * Writes values of {@code pool} to random entries of {@code array} and of {@code expected}. Before each write,
+     * the entry of {@code array} has to equal the entry of {@code expected}.
+     */
+    private static PalettizedArray writeRandomValues(Random random, PalettizedArray array, int[] expected, int[] pool) {
+        final int WRITES = 20_000;
+        PalettizedArray written = array;
+        for (int write = 0; write < WRITES; write++) {
+            int index = random.nextInt(SECTION_SIZE);
+            int value = pool[random.nextInt(pool.length)];
+            assertEquals(expected[index], written.get(index));
+            written = written.set(index, value);
+            expected[index] = value;
+        }
+        return written;
     }
 
     private static int readBits(PalettizedArray array) throws ReflectiveOperationException {
