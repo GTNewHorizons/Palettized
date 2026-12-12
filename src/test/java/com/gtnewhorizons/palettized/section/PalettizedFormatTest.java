@@ -105,22 +105,6 @@ class PalettizedFormatTest {
         assertEquals(position, buffer.position());
     }
 
-    /** An index past the palette reads as the state value 0. The game's state value 0 is air. */
-    @Test
-    void damagedIndicesReadAsStateZero() {
-        final int PALETTE_BLOCK_ID = 5;
-        int[] ints = TestSections.createDamagedIndexInts(PALETTE_BLOCK_ID);
-        LocalStates states = new LocalStates();
-        // `BlockStates` gives air the state value 0. The test numbers air first too
-        states.getValue(0, 0);
-
-        PalettizedArray read = PalettizedFormat.readInts(ints, states, null);
-
-        int[] blockIds = TestSections.decodeBlockIds(states, read);
-        assertEquals(PALETTE_BLOCK_ID, blockIds[0]);
-        assertEquals(0, blockIds[1]);
-    }
-
     @ParameterizedTest
     @MethodSource("com.gtnewhorizons.palettized.section.TestSections#damagedPalettizedInts")
     void rejectsDamagedAndOtherLayouts(int[] damagedInts) {

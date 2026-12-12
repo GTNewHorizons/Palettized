@@ -1,5 +1,8 @@
 package com.gtnewhorizons.palettized.palette;
 
+import java.util.LinkedHashSet;
+import java.util.Random;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.params.provider.Arguments;
@@ -22,6 +25,20 @@ public final class TestArrays {
     public static Stream<Arguments> createValuePools(int smallMaxValue, int largeMaxValue) {
         return Stream.of(1, 2, 3, 4, 5, 16, 17, 256, 257, 1000)
             .flatMap(count -> Stream.of(Arguments.of(count, smallMaxValue), Arguments.of(count, largeMaxValue)));
+    }
+
+    /** Returns {@code count} distinct values: {@code maxValue}, then 0, then random values below {@code maxValue}. */
+    public static int[] pickDistinct(Random random, int count, int maxValue) {
+        Set<Integer> values = new LinkedHashSet<>();
+        values.add(maxValue);
+        values.add(0);
+        while (values.size() < count) {
+            values.add(random.nextInt(maxValue));
+        }
+        return values.stream()
+            .limit(count)
+            .mapToInt(Integer::intValue)
+            .toArray();
     }
 
     public static int[] readValues(PalettizedArray array, int size) {

@@ -26,16 +26,12 @@ public final class TestSections {
     }
 
     /**
-     * Returns the values of a section from a pool of {@code distinctValues} values. The pool has 0 and
-     * {@code maxValue}.
+     * Returns the values of a section from the pool of {@link TestArrays#pickDistinct}. Entry 0 has the first value of
+     * the pool, and entry 1 the last.
      */
     public static int[] generateValues(long seed, int distinctValues, int maxValue) {
         Random random = new Random(seed + Objects.hash(distinctValues, maxValue));
-        int[] pool = new int[distinctValues];
-        pool[0] = maxValue;
-        for (int i = 1; i < distinctValues; i++) {
-            pool[i] = i == 1 ? 0 : random.nextInt(maxValue);
-        }
+        int[] pool = TestArrays.pickDistinct(random, distinctValues, maxValue);
         int[] values = new int[PalettizedSection.SIZE];
         for (int i = 0; i < values.length; i++) {
             values[i] = pool[random.nextInt(pool.length)];

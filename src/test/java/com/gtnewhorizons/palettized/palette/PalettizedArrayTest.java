@@ -9,11 +9,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
-import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -36,7 +34,7 @@ class PalettizedArrayTest {
     @MethodSource("valuePools")
     void getReturnsTheLastValueSet(int distinctValues, int maxValue) {
         Random random = new Random(SEED + Objects.hash(distinctValues, maxValue));
-        int[] pool = pickDistinct(random, distinctValues, maxValue);
+        int[] pool = TestArrays.pickDistinct(random, distinctValues, maxValue);
         int[] expected = new int[SECTION_SIZE];
         Arrays.fill(expected, pool[0]);
         PalettizedArray array = new PalettizedArray(SECTION_SIZE, pool[0], Integer::valueOf);
@@ -53,7 +51,7 @@ class PalettizedArrayTest {
     @MethodSource("valuePools")
     void arrayBuiltFromValuesReturnsThemAndTakesWrites(int distinctValues, int maxValue) {
         Random random = new Random(SEED + Objects.hash(distinctValues, maxValue));
-        int[] pool = pickDistinct(random, distinctValues, maxValue);
+        int[] pool = TestArrays.pickDistinct(random, distinctValues, maxValue);
         int[] expected = fillFromPool(pool);
         PalettizedArray array = PalettizedArray.copyOf(expected.clone(), Integer::valueOf);
 
@@ -71,7 +69,7 @@ class PalettizedArrayTest {
     void objectSetWritesTheValueOfTheObject(int distinctValues, int maxValue) {
         final int WRITES = 20_000;
         Random random = new Random(SEED + Objects.hash(distinctValues, maxValue));
-        int[] pool = pickDistinct(random, distinctValues, maxValue);
+        int[] pool = TestArrays.pickDistinct(random, distinctValues, maxValue);
         int[] expected = fillFromPool(pool);
         // one object per value, so identity matches value
         Map<Integer, Object> objectOfValue = new HashMap<>();
@@ -98,7 +96,7 @@ class PalettizedArrayTest {
     @MethodSource("valuePools")
     void entriesWithIndexAreTheEntriesOfThatPaletteValue(int distinctValues, int maxValue) {
         Random random = new Random(SEED + Objects.hash(distinctValues, maxValue));
-        int[] pool = pickDistinct(random, distinctValues, maxValue);
+        int[] pool = TestArrays.pickDistinct(random, distinctValues, maxValue);
         int[] values = new int[SECTION_SIZE];
         for (int i = 0; i < SECTION_SIZE; i++) {
             values[i] = pool[random.nextInt(pool.length)];
@@ -190,19 +188,6 @@ class PalettizedArrayTest {
             }
         }
         assertArrayEquals(new int[SECTION_SIZE], readValues(array, SECTION_SIZE));
-    }
-
-    private static int[] pickDistinct(Random random, int count, int maxValue) {
-        Set<Integer> values = new LinkedHashSet<>();
-        values.add(maxValue);
-        values.add(0);
-        while (values.size() < count) {
-            values.add(random.nextInt(maxValue));
-        }
-        return values.stream()
-            .limit(count)
-            .mapToInt(Integer::intValue)
-            .toArray();
     }
 
     /** Returns entries that take the values of {@code pool} in turn. */
