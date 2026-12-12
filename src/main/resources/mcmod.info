@@ -6,7 +6,7 @@
 		"description": "Stores world information as palettes.",
 		"version": "${modVersion}",
 		"mcversion": "${minecraftVersion}",
-		"url": "",
+		"url": "https://github.com/GTNewHorizons/Palettized",
 		"updateUrl": "",
 		"authorList": ["Armisael"],
 		"credits": "",
