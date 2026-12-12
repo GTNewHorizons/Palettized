@@ -30,7 +30,8 @@ import com.gtnewhorizons.palettized.state.BlockStates;
 public abstract class MixinExtendedBlockStorage implements PalettizedSection, SubChunkBlockHook {
 
     // set() returns a copy for a value that a one-value array doesn't have, so a one-value array doesn't change. New
-    // sections share this array until a set() of another state or a load replaces the section's array
+    // sections and sections of only air share this array until a set() of another state or a load replaces the
+    // section's array
     @Unique
     private static final PalettizedArray palettized$AIR = new PalettizedArray(
         SIZE,
@@ -66,10 +67,18 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     @Override
     public void palettized$setStates(PalettizedArray states) {
         palettized$states = states;
-        if (states.getPaletteSize() > 0) {
+        palettized$recountBlocks();
+    }
+
+    @Unique
+    private void palettized$recountBlocks() {
+        if (palettized$states.getPaletteSize() > 0) {
             palettized$countBlocksByPalette();
         } else {
             palettized$countEveryBlock();
+        }
+        if (blockRefCount == 0) {
+            palettized$states = palettized$AIR;
         }
     }
 
@@ -215,6 +224,10 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
             }
         }
         palettized$putState(index, newState);
+        // a wrong `blockRefCount` would replace the section's blocks with air. A recount checks a count of 0 first
+        if (oldBlock != Blocks.air && blockRefCount == 0) {
+            palettized$recountBlocks();
+        }
     }
 
     @Unique
