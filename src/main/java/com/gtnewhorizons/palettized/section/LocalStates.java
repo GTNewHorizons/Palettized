@@ -3,8 +3,8 @@ package com.gtnewhorizons.palettized.section;
 import java.util.Arrays;
 
 /**
- * Numbers the (block ID, metadata) pairs of one section from 0 in first-call order of {@link #getValue}. The
- * conversion pass writes palette entries with these numbers, and needs no block registry.
+ * Numbers the (block ID, metadata) pairs of one section from 0 in first-call order of {@link #getValue}.
+ * {@code LocalStates} doesn't use the block registry.
  */
 final class LocalStates implements StateCodec {
 

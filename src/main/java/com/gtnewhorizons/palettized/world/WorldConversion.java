@@ -60,6 +60,7 @@ public final class WorldConversion {
 
     private WorldConversion() {}
 
+    /** Converts every region file of the save. A save directory that can't be listed counts as one failed file. */
     public static PassResult convert(Path saveDirectory) {
         List<Path> regionFiles;
         try {

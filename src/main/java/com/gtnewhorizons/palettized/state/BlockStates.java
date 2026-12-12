@@ -31,6 +31,7 @@ public final class BlockStates {
     // the states of block IDs that no registered block has. Code reads and writes the map under LOCK
     private static final Map<Long, BlockState> UNREGISTERED_STATES = new HashMap<>();
 
+    // below the fields that getState() reads during class initialization
     public static final BlockState AIR = getState(0, 0);
 
     private BlockStates() {}

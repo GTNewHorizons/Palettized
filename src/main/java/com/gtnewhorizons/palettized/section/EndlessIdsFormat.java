@@ -129,7 +129,8 @@ public enum EndlessIdsFormat {
         setArray((PalettizedSection) section, readPacket(buffer, flag));
     }
 
-    // each of EndlessIDs' two managers copies its part of a section. The states hold both parts
+    // EndlessIDs' block ID manager and metadata manager each copy one part of a section. A state has both parts, so
+    // each manager copies the whole state array
     public void copySection(ExtendedBlockStorage from, ExtendedBlockStorage to) {
         PalettizedFormat.copySection(from, to);
     }

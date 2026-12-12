@@ -39,8 +39,8 @@ public class Palettized {
         DataRegistry.registerDataManager(new PalettizedBlockManager());
     }
 
-    // ChunkAPI accepts this only in postInit. A world saved by EndlessIDs lists the two managers, so ChunkAPI shows its
-    // warning and backs the world up on the first load with Palettized
+    // ChunkAPI accepts `disableDataManager()` only in postInit. A world saved by EndlessIDs lists the two managers, so
+    // ChunkAPI shows its warning and backs the world up on the first load with Palettized
     @Mod.EventHandler
     public void postInit(FMLPostInitializationEvent event) {
         final String ENDLESS_IDS = "endlessids";

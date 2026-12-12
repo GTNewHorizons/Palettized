@@ -128,7 +128,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     }
 
     // vanilla's method counts the blocks after a load reads the arrays. `palettized$setStates()` counts the blocks of
-    // new states, and the block setters change the counts on every block change
+    // new states, and the setters of a block update the counts
     @Inject(method = "removeInvalidBlocks", at = @At("HEAD"), cancellable = true)
     private void palettized$keepCounts(CallbackInfo ci) {
         ci.cancel();

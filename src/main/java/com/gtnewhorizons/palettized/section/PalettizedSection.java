@@ -5,9 +5,9 @@ import net.minecraft.block.Block;
 import com.gtnewhorizons.palettized.palette.PalettizedArray;
 
 /**
- * The state palette of an {@link net.minecraft.world.chunk.storage.ExtendedBlockStorage}, which
- * {@code MixinExtendedBlockStorage} adds. The values of the array are state IDs, and the objects are the
- * {@link com.gtnewhorizons.palettized.state.BlockState} of each ID.
+ * The state palette that {@code MixinExtendedBlockStorage} adds to
+ * {@link net.minecraft.world.chunk.storage.ExtendedBlockStorage}. The values of the array are state IDs, and the
+ * objects are the {@link com.gtnewhorizons.palettized.state.BlockState} of each ID.
  */
 public interface PalettizedSection {
 

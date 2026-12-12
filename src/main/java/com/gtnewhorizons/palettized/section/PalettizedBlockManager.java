@@ -122,7 +122,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
     @Override
     public void readBlockFromPacket(Chunk chunk, int x, int y, int z, S23PacketBlockChange packet) {}
 
-    // the block ID as an int and the metadata as a short, as EndlessIDs' two managers write them
+    // EndlessIDs' two managers write the block ID as an int and the metadata as a short
     @Override
     public void writeBlockPacketToBuffer(S23PacketBlockChange packet, PacketBuffer buffer) throws IOException {
         buffer.writeInt(Block.getIdFromBlock(packet.field_148883_d));

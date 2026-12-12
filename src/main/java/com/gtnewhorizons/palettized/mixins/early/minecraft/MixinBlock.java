@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.Unique;
 import com.gtnewhorizons.palettized.state.BlockState;
 import com.gtnewhorizons.palettized.state.BlockStateHolder;
 
-/** Keeps the states of each block, so a lookup of a block's state by metadata is a field read and an array read. */
+/** Adds the states of each block to the block, so a lookup of a state by metadata is a field read and an array read. */
 @Mixin(Block.class)
 public abstract class MixinBlock implements BlockStateHolder {
 

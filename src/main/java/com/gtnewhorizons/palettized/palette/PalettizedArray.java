@@ -18,9 +18,8 @@ import javax.annotation.Nullable;
  *
  * <p>
  * {@link #set} returns a larger copy when the array doesn't have room for a value. Call set() from one thread at a
- * time,
- * and store the array it returns where readers find the array. Other threads may read without a lock, from this array
- * or from an array that set() replaced. A read during a set() that adds a value to the palette can return the value 0
+ * time, and store the array it returns where readers find the array. Other threads may read this array, or an array
+ * that set() replaced, without a lock. A read during a set() that adds a value to the palette can return the value 0
  * or its object.
  */
 public final class PalettizedArray {
@@ -216,7 +215,11 @@ public final class PalettizedArray {
         return resolver.apply(palette == null ? stored : palette[stored]);
     }
 
-    /** Returns the resolver's object of palette value {@code paletteIndex}, as {@link #getObject} does. */
+    /**
+     * Returns the resolver's object of the palette value at {@code paletteIndex}.
+     *
+     * @throws NullPointerException if the array doesn't have a resolver
+     */
     @Nullable
     public Object getPaletteObject(int paletteIndex) {
         Object object = objects != null ? objects[paletteIndex] : null;
