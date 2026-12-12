@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -123,7 +122,7 @@ class PalettizedArrayTest {
     }
 
     @Test
-    void unusedValuesDoNotGrowThePalette() throws ReflectiveOperationException {
+    void unusedValuesDoNotGrowThePalette() {
         final int CHANGES = 10_000;
         final int STATES_IN_USE = 4;
         // the states in use, the value written last, and the value being added, in a power of 2
@@ -139,7 +138,7 @@ class PalettizedArrayTest {
             array = array.set(index, STATES_IN_USE + change)
                 .set(index, value);
             expected[index] = value;
-            assertTrue(readBits(array) <= MAX_BITS);
+            assertTrue(array.getBits() <= MAX_BITS);
         }
         for (int i = 0; i < SECTION_SIZE; i++) {
             assertEquals(expected[i], array.get(i));
@@ -211,11 +210,5 @@ class PalettizedArrayTest {
             expected[index] = value;
         }
         return written;
-    }
-
-    private static int readBits(PalettizedArray array) throws ReflectiveOperationException {
-        Field bitsField = PalettizedArray.class.getDeclaredField("bits");
-        bitsField.setAccessible(true);
-        return bitsField.getInt(array);
     }
 }
