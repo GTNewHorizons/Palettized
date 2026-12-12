@@ -1,6 +1,5 @@
 package com.gtnewhorizons.palettized.world;
 
-import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -44,6 +43,7 @@ import net.minecraftforge.common.util.Constants;
 import org.apache.logging.log4j.Level;
 
 import com.github.bsideup.jabel.Desugar;
+import com.google.common.io.ByteStreams;
 import com.gtnewhorizons.palettized.Palettized;
 import com.gtnewhorizons.palettized.section.PalettizedFormat;
 
@@ -309,7 +309,7 @@ public final class WorldConversion {
 
         /**
          * Returns the sectors at the chunk's location, or null for a chunk without a location. A location outside the
-         * file has no bytes to keep, and vanilla's RegionFile doesn't read the chunk either.
+         * file or without sectors has no bytes to keep, and vanilla's RegionFile doesn't read the chunk either.
          */
         @Nullable
         private byte[] readSectors(FileChannel source, int chunk) throws IOException {
@@ -320,9 +320,9 @@ public final class WorldConversion {
             int firstSector = location >>> SECTOR_COUNT_BITS;
             long start = (long) firstSector * SECTOR_BYTES;
             long sectorBytes = countSectors(source, location, start) * SECTOR_BYTES;
-            if (firstSector < HEADER_SECTORS || start + sectorBytes > source.size()) {
+            if (firstSector < HEADER_SECTORS || sectorBytes == 0 || start + sectorBytes > source.size()) {
                 tally.unreadableChunks.increment();
-                Palettized.LOG.debug("pass.chunk.outside file={} chunk={} location={}", regionFile, chunk, location);
+                Palettized.LOG.debug("pass.location.damaged file={} chunk={} location={}", regionFile, chunk, location);
                 return null;
             }
             return readFully(source, start, (int) sectorBytes).array();
@@ -362,7 +362,9 @@ public final class WorldConversion {
             NBTTagCompound chunkTag;
             try {
                 chunkTag = readChunkTag(record);
-            } catch (IOException exception) {
+            } catch (IOException | RuntimeException exception) {
+                // vanilla's NBT reader throws ReportedException for damage past the start of the stream, and
+                // NullPointerException or NegativeArraySizeException for a damaged tag
                 reportUnreadable(chunk, exception);
                 return record;
             }
@@ -382,7 +384,7 @@ public final class WorldConversion {
 
         // the game generates a chunk again when the game can't read the chunk. The format doesn't change that, so the
         // pass keeps the chunk's bytes
-        private void reportUnreadable(int chunk, IOException exception) {
+        private void reportUnreadable(int chunk, Exception exception) {
             tally.unreadableChunks.increment();
             Palettized.LOG.debug("pass.chunk.unreadable file={} chunk={}", regionFile, chunk, exception);
         }
@@ -400,9 +402,13 @@ public final class WorldConversion {
             } else {
                 throw new IOException("Compression type " + compression + " (expected 1 or 2)");
             }
-            try (DataInputStream in = new DataInputStream(new BufferedInputStream(decompressed))) {
-                return CompressedStreamTools.read(in);
+            // vanilla's NBT reader turns a damaged stream into an unchecked ReportedException with a crash report.
+            // Decompressing the whole record first fails with an IOException here
+            byte[] nbt;
+            try (InputStream in = decompressed) {
+                nbt = ByteStreams.toByteArray(in);
             }
+            return CompressedStreamTools.read(new DataInputStream(new ByteArrayInputStream(nbt)));
         }
 
         private static int convertSections(NBTTagCompound chunkTag) {

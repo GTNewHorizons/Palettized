@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import java.util.zip.DeflaterOutputStream;
 
 import net.minecraft.nbt.CompressedStreamTools;
@@ -28,6 +29,7 @@ import net.minecraftforge.common.util.Constants;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import com.gtnewhorizons.palettized.section.PalettizedFormat;
@@ -85,21 +87,24 @@ class WorldConversionTest {
         }
     }
 
-    static IntStream chunkIndices() {
-        return IntStream.range(0, CHUNK_POSITIONS.length);
+    /** Returns each chunk position once with damage at the start of the compressed NBT and once in the middle. */
+    static Stream<Arguments> damageCases() {
+        return IntStream.range(0, CHUNK_POSITIONS.length)
+            .boxed()
+            .flatMap(index -> Stream.of(Arguments.of(index, false), Arguments.of(index, true)));
     }
 
     /**
      * A chunk that the game can't read keeps its bytes, and the other chunks of its region file convert. Each chunk
-     * position takes a turn as the damaged chunk.
+     * position takes a turn as the damaged chunk. Damage in the middle of the stream reaches the NBT reader.
      */
     @ParameterizedTest
-    @MethodSource("chunkIndices")
-    void damagedChunkKeepsItsBytes(int damagedIndex, @TempDir Path saveDirectory) throws IOException {
+    @MethodSource("damageCases")
+    void damagedChunkKeepsItsBytes(int damagedIndex, boolean inMiddle, @TempDir Path saveDirectory) throws IOException {
         final int[] DAMAGED = CHUNK_POSITIONS[damagedIndex];
         Path regionFile = saveDirectory.resolve("region/r.0.0.mca");
         writeChunks(regionFile, 0);
-        damageChunk(regionFile, DAMAGED);
+        damageChunk(regionFile, DAMAGED, inMiddle);
         byte[] damagedRecord = readRecord(regionFile, DAMAGED);
 
         WorldConversion.PassResult conversion = WorldConversion.convert(saveDirectory);
@@ -127,6 +132,26 @@ class WorldConversionTest {
         assertEquals(0, conversion.unreadableChunks());
         assertEquals(CHUNK_POSITIONS.length, conversion.rewrittenChunks());
         assertArrayEquals(oversizedRecord, readRecord(regionFile, OVERSIZED));
+    }
+
+    /** A location without sectors counts as an unreadable chunk, and the other chunks of its region file convert. */
+    @Test
+    void locationWithoutSectorsCountsAsUnreadable(@TempDir Path saveDirectory) throws IOException {
+        final int SECTOR_COUNT_MASK = 0xFF;
+        Path regionFile = saveDirectory.resolve("region/r.0.0.mca");
+        writeChunks(regionFile, 0);
+        try (RandomAccessFile file = new RandomAccessFile(regionFile.toFile(), "rw")) {
+            file.seek(findLocationOffset(CHUNK_POSITIONS[0]));
+            int location = file.readInt();
+            file.seek(findLocationOffset(CHUNK_POSITIONS[0]));
+            file.writeInt(location & ~SECTOR_COUNT_MASK);
+        }
+
+        WorldConversion.PassResult conversion = WorldConversion.convert(saveDirectory);
+
+        assertTrue(conversion.isComplete());
+        assertEquals(1, conversion.unreadableChunks());
+        assertEquals(CHUNK_POSITIONS.length - 1, conversion.rewrittenChunks());
     }
 
     private static List<NBTTagCompound> writeChunks(Path regionFile, int seed) throws IOException {
@@ -207,13 +232,15 @@ class WorldConversionTest {
         return record;
     }
 
-    // overwrites the start of the compressed NBT, so zlib rejects the stream
-    private static void damageChunk(Path regionFile, int[] position) throws IOException {
+    // overwrites bytes of the compressed NBT at the start or in the middle, so zlib rejects the stream
+    private static void damageChunk(Path regionFile, int[] position, boolean inMiddle) throws IOException {
         final int DATA_START = Integer.BYTES + 1;
         final int DAMAGED_BYTES = 16;
-        int start = findRecordStart(ByteBuffer.wrap(Files.readAllBytes(regionFile)), position);
+        ByteBuffer file = ByteBuffer.wrap(Files.readAllBytes(regionFile));
+        int start = findRecordStart(file, position);
+        int offset = inMiddle ? DATA_START + file.getInt(start) / 2 : DATA_START;
         try (RandomAccessFile out = new RandomAccessFile(regionFile.toFile(), "rw")) {
-            out.seek(start + DATA_START);
+            out.seek(start + offset);
             byte[] garbage = new byte[DAMAGED_BYTES];
             Arrays.fill(garbage, (byte) 0xFF);
             out.write(garbage);
