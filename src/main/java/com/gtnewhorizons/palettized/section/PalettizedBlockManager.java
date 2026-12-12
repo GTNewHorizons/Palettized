@@ -2,6 +2,8 @@ package com.gtnewhorizons.palettized.section;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 
 import javax.annotation.Nullable;
 
@@ -9,6 +11,7 @@ import net.minecraft.block.Block;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.network.PacketBuffer;
 import net.minecraft.network.play.server.S23PacketBlockChange;
+import net.minecraft.util.StatCollector;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
@@ -43,16 +46,23 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
     @Nullable
     @Override
     public String newInstallDescription() {
-        // ChunkAPI's dialog centers each line without a wrap
-        return "This world will be converted to the Palettized Mod format.\n"
-            + "Every chunk is converted when the world loads. It may take a while";
+        return translateLines("palettized.chunkapi.install.1", "palettized.chunkapi.install.2");
     }
 
+    // ChunkAPI saves this text in level.dat. Without Palettized, ChunkAPI shows the saved text, so the text is
+    // translated here
     @Override
     public String uninstallMessage() {
-        // ChunkAPI's dialog centers each line without a wrap
-        return "This world was saved in the Palettized Mod format.\n"
-            + "If this world is loaded without Palettized installed, chunk data will be lost.";
+        return translateLines("palettized.chunkapi.uninstall.1", "palettized.chunkapi.uninstall.2");
+    }
+
+    // ChunkAPI's dialog centers each line without a wrap
+    private static String translateLines(String... lineKeys) {
+        List<String> lines = new ArrayList<>();
+        for (String lineKey : lineKeys) {
+            lines.add(StatCollector.translateToLocal(lineKey));
+        }
+        return String.join("\n", lines);
     }
 
     @Nullable
