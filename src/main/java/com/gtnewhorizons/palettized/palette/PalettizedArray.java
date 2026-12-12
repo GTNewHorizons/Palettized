@@ -110,17 +110,16 @@ public final class PalettizedArray {
         return new PalettizedArray(size, bits, fullPalette, palette == null ? 0 : palette.length, resolver, wordHalves);
     }
 
-    // a single-value array has 0 bits and one word that holds every entry, so a read of it doesn't branch
     private PalettizedArray(int size, int bits, @Nullable int[] palette, int paletteSize,
         @Nullable IntFunction<Object> resolver) {
         this.size = size;
         this.bits = bits;
-        this.valuesPerWord = bits == 0 ? Math.max(size, 1) : Long.SIZE / bits;
+        this.valuesPerWord = countValuesPerWord(size, bits);
         this.wordShift = bits == 0 ? Integer.SIZE - 1 : Integer.numberOfTrailingZeros(valuesPerWord);
         this.indexMask = bits == 0 ? 0 : valuesPerWord - 1;
         this.bitsShift = bits == 0 ? 0 : Integer.numberOfTrailingZeros(bits);
         this.mask = (int) ((1L << bits) - 1);
-        this.words = new long[(size + valuesPerWord - 1) / valuesPerWord];
+        this.words = new long[countWords(size, bits)];
         this.palette = palette;
         this.paletteSize = paletteSize;
         this.resolver = resolver;
@@ -332,8 +331,7 @@ public final class PalettizedArray {
      */
     public int countEntriesWithIndex(int paletteIndex) {
         if (palette == null) {
-            throw new IllegalStateException(
-                "An array of " + bits + " bits whose words store the values themselves (expected a palette)");
+            throw rejectDirectValues();
         }
         if (bits == 0) {
             return paletteIndex == 0 ? size : 0;
@@ -369,8 +367,7 @@ public final class PalettizedArray {
      */
     public void countEntriesPerIndex(int[] counts) {
         if (palette == null) {
-            throw new IllegalStateException(
-                "An array of " + bits + " bits whose words store the values themselves (expected a palette)");
+            throw rejectDirectValues();
         }
         if (bits == 0) {
             counts[0] += size;
@@ -385,10 +382,20 @@ public final class PalettizedArray {
         }
     }
 
+    private IllegalStateException rejectDirectValues() {
+        return new IllegalStateException(
+            "An array of " + bits + " bits whose words store the values themselves (expected a palette)");
+    }
+
     /** Returns the number of words that {@link #copyWordHalves} gives for {@code size} entries of {@code bits}. */
     public static int countWords(int size, int bits) {
-        int valuesPerWord = bits == 0 ? size : Long.SIZE / bits;
+        int valuesPerWord = countValuesPerWord(size, bits);
         return (size + valuesPerWord - 1) / valuesPerWord;
+    }
+
+    // a single-value array has 0 bits and one word that holds every entry, so a read of it doesn't branch
+    private static int countValuesPerWord(int size, int bits) {
+        return bits == 0 ? Math.max(size, 1) : Long.SIZE / bits;
     }
 
     private int readStored(int index) {

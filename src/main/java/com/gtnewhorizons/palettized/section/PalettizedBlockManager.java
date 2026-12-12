@@ -18,6 +18,7 @@ import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import com.falsepattern.chunk.api.DataManager;
 import com.gtnewhorizons.palettized.Palettized;
 import com.gtnewhorizons.palettized.Tags;
+import com.gtnewhorizons.palettized.state.BlockStates;
 
 /**
  * Saves and sends the state palettes of sections in {@link PalettizedFormat}, in place of EndlessIDs' block ID and
@@ -136,7 +137,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
     @Override
     public void writeBlockPacketToBuffer(S23PacketBlockChange packet, PacketBuffer buffer) throws IOException {
         buffer.writeInt(Block.getIdFromBlock(packet.field_148883_d));
-        buffer.writeShort(packet.field_148884_e & 0xFFFF);
+        buffer.writeShort(packet.field_148884_e & BlockStates.MAX_METADATA);
     }
 
     @Override

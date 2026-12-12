@@ -39,6 +39,7 @@ import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.world.chunk.storage.RegionFile;
+import net.minecraftforge.common.util.Constants;
 
 import org.apache.logging.log4j.Level;
 
@@ -348,7 +349,13 @@ public final class WorldConversion {
             if (length <= 0 || length > sectors.length - Integer.BYTES) {
                 reportUnreadable(
                     chunk,
-                    new IOException("Record length " + length + " in " + sectors.length + " bytes"));
+                    new IOException(
+                        "Record length " + length
+                            + " in "
+                            + sectors.length
+                            + " bytes of sectors (expected 1 to "
+                            + (sectors.length - Integer.BYTES)
+                            + ")"));
                 return sectors;
             }
             byte[] record = Arrays.copyOf(sectors, Integer.BYTES + length);
@@ -405,9 +412,8 @@ public final class WorldConversion {
         }
 
         private static NBTTagList readSections(NBTTagCompound chunkTag) {
-            final int COMPOUND_TYPE = 10;
             return chunkTag.getCompoundTag("Level")
-                .getTagList("Sections", COMPOUND_TYPE);
+                .getTagList("Sections", Constants.NBT.TAG_COMPOUND);
         }
 
         // vanilla's RegionFile writes the same header and zlib compression

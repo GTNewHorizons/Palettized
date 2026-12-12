@@ -145,7 +145,12 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
      */
     @Overwrite
     public Block getBlockByExtId(int x, int y, int z) {
-        return palettized$getState(y << 8 | z << 4 | x).getBlock();
+        return palettized$getState(palettized$computeIndex(x, y, z)).getBlock();
+    }
+
+    @Unique
+    private static int palettized$computeIndex(int x, int y, int z) {
+        return y << 8 | z << 4 | x;
     }
 
     /**
@@ -156,22 +161,20 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
      */
     @Overwrite
     public void func_150818_a(int x, int y, int z, Block newBlock) {
-        int index = y << 8 | z << 4 | x;
+        int index = palettized$computeIndex(x, y, z);
         BlockState oldState = palettized$getState(index);
-        palettized$replaceState(
-            index,
-            oldState,
-            palettized$findState(newBlock, oldState.getMetadata(), oldState.getBlock()));
+        palettized$replaceBlock(index, oldState, newBlock, oldState.getMetadata());
     }
 
     @Override
     public void palettized$setBlockState(int x, int y, int z, Block block, int metadata) {
-        int index = y << 8 | z << 4 | x;
-        BlockState oldState = palettized$getState(index);
-        palettized$replaceState(
-            index,
-            oldState,
-            palettized$findState(block, metadata & BlockStates.MAX_METADATA, oldState.getBlock()));
+        int index = palettized$computeIndex(x, y, z);
+        palettized$replaceBlock(index, palettized$getState(index), block, metadata & BlockStates.MAX_METADATA);
+    }
+
+    @Unique
+    private void palettized$replaceBlock(int index, BlockState oldState, Block block, int metadata) {
+        palettized$replaceState(index, oldState, palettized$findState(block, metadata, oldState.getBlock()));
     }
 
     @Unique
@@ -223,7 +226,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
      */
     @Overwrite
     public int getExtBlockMetadata(int x, int y, int z) {
-        return palettized$getState(y << 8 | z << 4 | x).getMetadata();
+        return palettized$getState(palettized$computeIndex(x, y, z)).getMetadata();
     }
 
     /**
@@ -232,7 +235,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
      */
     @Overwrite
     public void setExtBlockMetadata(int x, int y, int z, int metadata) {
-        int index = y << 8 | z << 4 | x;
+        int index = palettized$computeIndex(x, y, z);
         BlockState oldState = palettized$getState(index);
         int newMetadata = metadata & BlockStates.MAX_METADATA;
         if (oldState.getMetadata() != newMetadata) {
@@ -245,12 +248,12 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
 
     @Override
     public int eid$getID(int x, int y, int z) {
-        return palettized$getState(y << 8 | z << 4 | x).getBlockId();
+        return palettized$getState(palettized$computeIndex(x, y, z)).getBlockId();
     }
 
     @Override
     public void eid$setID(int x, int y, int z, int id) {
-        int index = y << 8 | z << 4 | x;
+        int index = palettized$computeIndex(x, y, z);
         BlockState oldState = palettized$getState(index);
         palettized$replaceState(
             index,
