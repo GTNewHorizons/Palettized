@@ -169,7 +169,15 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     @Override
     public void palettized$setBlockState(int x, int y, int z, Block block, int metadata) {
         int index = palettized$computeIndex(x, y, z);
-        palettized$replaceBlock(index, palettized$getState(index), block, metadata & BlockStates.MAX_METADATA);
+        palettized$replaceBlock(index, palettized$getState(index), block, palettized$maskMetadata(metadata));
+    }
+
+    // vanilla's Chunk constructor passes byte metadata, sign-extended. Vanilla's NibbleArray keeps the low 4 bits of a
+    // negative value, and so does EndlessIDs in a section without its wider metadata arrays
+    @Unique
+    private static int palettized$maskMetadata(int metadata) {
+        final int NIBBLE_MASK = 0xF;
+        return metadata < 0 ? metadata & NIBBLE_MASK : metadata & BlockStates.MAX_METADATA;
     }
 
     @Unique
@@ -237,7 +245,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     public void setExtBlockMetadata(int x, int y, int z, int metadata) {
         int index = palettized$computeIndex(x, y, z);
         BlockState oldState = palettized$getState(index);
-        int newMetadata = metadata & BlockStates.MAX_METADATA;
+        int newMetadata = palettized$maskMetadata(metadata);
         if (oldState.getMetadata() != newMetadata) {
             palettized$putState(index, BlockStates.getStateWithMetadata(oldState, newMetadata));
         }
