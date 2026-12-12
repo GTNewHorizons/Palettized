@@ -46,8 +46,10 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     @Shadow
     private NibbleArray blockMetadataArray;
 
+    // PalettizedArray fills the words of a new array after the array's final fields freeze. The volatile store
+    // publishes the words to other threads
     @Unique
-    private PalettizedArray palettized$states;
+    private volatile PalettizedArray palettized$states;
 
     @Inject(method = "<init>(IZ)V", at = @At("RETURN"))
     private void palettized$replaceArrays(CallbackInfo ci) {
@@ -221,7 +223,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
             return;
         }
         PalettizedArray updated = palettized$states.set(index, state.getId());
-        // a reference store costs a GC write barrier, and set() usually returns the same array
+        // a volatile store costs a fence, and set() usually returns the same array
         if (updated != palettized$states) {
             palettized$states = updated;
         }

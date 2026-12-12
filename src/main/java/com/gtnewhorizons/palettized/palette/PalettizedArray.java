@@ -18,16 +18,17 @@ import javax.annotation.Nullable;
  *
  * <p>
  * {@link #set} returns a larger copy when the array doesn't have room for a value. Call set() from one thread at a
- * time, and store the array it returns where readers find the array. Other threads may read this array, or an array
- * that set() replaced, without a lock. A read during a set() that adds a value to the palette can return the value 0
- * or its object.
+ * time, and publish the array it returns through a volatile field or a lock. Other threads may read this array, or
+ * an array that set() replaced, without a lock. A read during a set() that adds a value to the palette can return
+ * the value 0 or its object.
  */
 public final class PalettizedArray {
 
     private static final int MAX_PALETTE_SIZE = 256;
     private static final int MAX_LINEAR_PALETTE_SIZE = 16;
 
-    // the constructors fill the words, so the final fields publish the words to other threads
+    // the delegating constructors fill the words after the final fields freeze, so the final fields don't publish the
+    // words to other threads
     private final int size;
     private final int bits;
     private final int valuesPerWord;
