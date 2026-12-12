@@ -20,6 +20,7 @@ import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.world.chunk.storage.RegionFile;
+import net.minecraftforge.common.util.Constants;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -33,6 +34,8 @@ import com.gtnewhorizons.palettized.section.TestSections;
 class WorldConversionTest {
 
     private static final long SEED = 3;
+    private static final int SECTOR_BYTES = 4096;
+    private static final int CHUNKS = 1024;
     // three corners of a region of 32 by 32 chunks, and one chunk inside the region
     private static final int[][] CHUNK_POSITIONS = { { 0, 0 }, { 31, 31 }, { 0, 31 }, { 17, 5 } };
 
@@ -154,9 +157,6 @@ class WorldConversionTest {
         return chunkTags;
     }
 
-    private static final int SECTOR_BYTES = 4096;
-    private static final int CHUNKS = 1024;
-
     private static int[] readTimestamps(Path regionFile) throws IOException {
         int[] timestamps = new int[CHUNKS];
         ByteBuffer.wrap(Files.readAllBytes(regionFile), SECTOR_BYTES, SECTOR_BYTES)
@@ -205,10 +205,9 @@ class WorldConversionTest {
     }
 
     private static NBTTagCompound convertSections(NBTTagCompound chunkTag) {
-        final int COMPOUND_TYPE = 10;
         NBTTagCompound converted = (NBTTagCompound) chunkTag.copy();
         NBTTagList sections = converted.getCompoundTag("Level")
-            .getTagList("Sections", COMPOUND_TYPE);
+            .getTagList("Sections", Constants.NBT.TAG_COMPOUND);
         for (int i = 0; i < sections.tagCount(); i++) {
             PalettizedFormat.convertEndlessIdsNbt(sections.getCompoundTagAt(i));
         }

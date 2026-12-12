@@ -23,8 +23,8 @@ class PalettizedFormatTest {
     private static final long SEED = 1;
 
     /**
-     * A saved section reads back the block ID and metadata of each entry. A
-     * section has as many states as the pool has values, so the pool of 257 values reaches the 16-bit layout.
+     * A saved section reads back the block ID and metadata of each entry. A section has as many states as the pool has
+     * values, so the pool of 257 values reaches the 16-bit layout.
      */
     @ParameterizedTest
     @MethodSource("com.gtnewhorizons.palettized.section.TestSections#valuePools")
@@ -44,8 +44,7 @@ class PalettizedFormatTest {
     /**
      * Converting a section tag replaces EndlessIDs' block tags with a palette of the same pairs, and
      * {@link PalettizedFormat#readBlockIds} reads back the block IDs. The section has more than 256 pairs, so the
-     * palette
-     * takes the 16-bit layout. {@link #savedIntsReadBackTheSectionWritten} covers the other layouts.
+     * palette takes the 16-bit layout. {@link #savedIntsReadBackTheSectionWritten} covers the other layouts.
      */
     @Test
     void conversionKeepsTheBlocksAndTheOtherTags() {
