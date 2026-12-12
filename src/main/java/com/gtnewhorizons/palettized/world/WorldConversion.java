@@ -193,12 +193,7 @@ public final class WorldConversion {
     }
 
     @Desugar
-    public record PassResult(int regionFiles, long rewrittenChunks, long unreadableChunks, int failedFiles) {
-
-        public boolean isComplete() {
-            return failedFiles == 0;
-        }
-    }
+    public record PassResult(int regionFiles, long rewrittenChunks, long unreadableChunks, int failedFiles) {}
 
     @Desugar
     public record PassProgress(int doneFiles, int regionFiles, long rewrittenChunks, long seconds) {

@@ -2,7 +2,6 @@ package com.gtnewhorizons.palettized.world;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -71,7 +70,7 @@ class WorldConversionTest {
         WorldConversion.PassResult conversion = WorldConversion.convert(saveDirectory);
         WorldConversion.PassResult repeat = WorldConversion.convert(saveDirectory);
 
-        assertTrue(conversion.isComplete());
+        assertEquals(0, conversion.failedFiles());
         assertEquals(regionFiles.size(), conversion.regionFiles());
         assertEquals(originals.size(), conversion.rewrittenChunks());
         assertEquals(0, repeat.rewrittenChunks());
@@ -109,7 +108,7 @@ class WorldConversionTest {
 
         WorldConversion.PassResult conversion = WorldConversion.convert(saveDirectory);
 
-        assertTrue(conversion.isComplete());
+        assertEquals(0, conversion.failedFiles());
         assertEquals(1, conversion.unreadableChunks());
         assertEquals(CHUNK_POSITIONS.length - 1, conversion.rewrittenChunks());
         assertArrayEquals(damagedRecord, readRecord(regionFile, DAMAGED));
@@ -128,7 +127,7 @@ class WorldConversionTest {
 
         WorldConversion.PassResult conversion = WorldConversion.convert(saveDirectory);
 
-        assertTrue(conversion.isComplete());
+        assertEquals(0, conversion.failedFiles());
         assertEquals(0, conversion.unreadableChunks());
         assertEquals(CHUNK_POSITIONS.length, conversion.rewrittenChunks());
         assertArrayEquals(oversizedRecord, readRecord(regionFile, OVERSIZED));
@@ -149,7 +148,7 @@ class WorldConversionTest {
 
         WorldConversion.PassResult conversion = WorldConversion.convert(saveDirectory);
 
-        assertTrue(conversion.isComplete());
+        assertEquals(0, conversion.failedFiles());
         assertEquals(1, conversion.unreadableChunks());
         assertEquals(CHUNK_POSITIONS.length - 1, conversion.rewrittenChunks());
     }

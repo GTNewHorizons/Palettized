@@ -1,10 +1,7 @@
 package com.gtnewhorizons.palettized.world;
 
 import java.nio.file.Path;
-import java.util.Collections;
 import java.util.Map;
-import java.util.Set;
-import java.util.WeakHashMap;
 
 import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTTagCompound;
@@ -22,16 +19,13 @@ import cpw.mods.fml.common.ModMetadata;
 import cpw.mods.fml.common.WorldAccessContainer;
 
 /**
- * Signs level.dat once the world's sections have palettes. When a world loads without the signature,
+ * Signs level.dat after the world's conversion pass. When a world loads without the signature,
  * {@link WorldConversion} rewrites the world before a chunk loads.
  */
 public class PalettizedCoreContainer extends DummyModContainer implements WorldAccessContainer {
 
     private static final String FORMAT_TAG = "format";
     private static final String SIGNATURE = "palettized";
-
-    // the worlds of this session whose pass failed. Their level.dat stays unsigned, so the next load reruns the pass
-    private final Set<SaveHandler> unconvertedWorlds = Collections.newSetFromMap(new WeakHashMap<>());
 
     public PalettizedCoreContainer() {
         super(createMetadata());
@@ -58,21 +52,18 @@ public class PalettizedCoreContainer extends DummyModContainer implements WorldA
         if (SIGNATURE.equals(tag.getString(FORMAT_TAG))) {
             return;
         }
+        // a region file that fails to convert keeps EndlessIDs' format. The block managers read the file's chunks, and
+        // the game saves them with palettes, so a failed file doesn't keep the world unsigned
         Path saveDirectory = handler.getWorldDirectory()
             .toPath();
-        if (!WorldConversion.convert(saveDirectory)
-            .isComplete()) {
-            unconvertedWorlds.add(handler);
-        }
+        WorldConversion.convert(saveDirectory);
     }
 
     // a new world doesn't have a level.dat to read, and the managers save the new world's sections with palettes
     @Override
     public NBTTagCompound getDataForWriting(SaveHandler handler, WorldInfo info) {
         NBTTagCompound tag = new NBTTagCompound();
-        if (!unconvertedWorlds.contains(handler)) {
-            tag.setString(FORMAT_TAG, SIGNATURE);
-        }
+        tag.setString(FORMAT_TAG, SIGNATURE);
         return tag;
     }
 }
