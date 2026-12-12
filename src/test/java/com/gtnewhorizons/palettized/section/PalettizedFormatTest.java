@@ -43,8 +43,9 @@ class PalettizedFormatTest {
 
     /**
      * Converting a section tag replaces EndlessIDs' block tags with a palette of the same pairs, and
-     * {@link PalettizedFormat#readBlockIds} reads back the block IDs. The section has more than 256 pairs, so the
-     * palette takes the 16-bit layout. {@link #savedIntsReadBackTheSectionWritten} covers the other layouts.
+     * {@link PalettizedFormat#readBlockIds} and {@link PalettizedFormat#readMetadata} read back the pairs. The section
+     * has more than 256 pairs, so the palette takes the 16-bit layout. {@link #savedIntsReadBackTheSectionWritten}
+     * covers the other layouts.
      */
     @Test
     void conversionKeepsTheBlocksAndTheOtherTags() {
@@ -64,6 +65,7 @@ class PalettizedFormatTest {
         assertArrayEquals(blockIds, TestSections.decodeBlockIds(readStates, read));
         assertArrayEquals(metadata, TestSections.decodeMetadata(readStates, read));
         assertArrayEquals(blockIds, PalettizedFormat.readBlockIds(sectionTag));
+        assertArrayEquals(metadata, PalettizedFormat.readMetadata(sectionTag));
         int[] air = new int[PalettizedSection.SIZE];
         assertArrayEquals(air, TestSections.readEndlessIdsValues(EndlessIdsFormat.BLOCK_IDS, sectionTag));
         assertArrayEquals(air, TestSections.readEndlessIdsValues(EndlessIdsFormat.METADATA, sectionTag));

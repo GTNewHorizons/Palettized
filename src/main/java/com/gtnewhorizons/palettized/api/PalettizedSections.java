@@ -1,6 +1,7 @@
 package com.gtnewhorizons.palettized.api;
 
 import java.io.IOException;
+import java.util.function.Function;
 
 import javax.annotation.Nullable;
 
@@ -24,11 +25,29 @@ public final class PalettizedSections {
      */
     @Nullable
     public static int[] readBlockIds(NBTTagCompound sectionTag) throws IOException {
+        return readSection(sectionTag, PalettizedFormat::readBlockIds);
+    }
+
+    /**
+     * Returns the metadata of each block of a saved section, by the index of {@link #readBlockIds}. An index past the
+     * palette reads as metadata 0.
+     *
+     * @return {@code null} when the section tag has no Palettized data
+     * @throws IOException if the Palettized data is damaged or of another layout version
+     */
+    @Nullable
+    public static int[] readMetadata(NBTTagCompound sectionTag) throws IOException {
+        return readSection(sectionTag, PalettizedFormat::readMetadata);
+    }
+
+    @Nullable
+    private static int[] readSection(NBTTagCompound sectionTag, Function<NBTTagCompound, int[]> reader)
+        throws IOException {
         if (!PalettizedFormat.hasPalettes(sectionTag)) {
             return null;
         }
         try {
-            return PalettizedFormat.readBlockIds(sectionTag);
+            return reader.apply(sectionTag);
         } catch (IllegalArgumentException exception) {
             Palettized.LOG.debug("api.section.damaged reason={}", exception.getMessage());
             throw new IOException(exception.getMessage(), exception);

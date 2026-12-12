@@ -1,5 +1,6 @@
 package com.gtnewhorizons.palettized.api;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -31,6 +32,17 @@ class PalettizedSectionsTest {
     void sectionWithoutPalettesReadsAsNull() throws IOException {
         int[] air = new int[PalettizedSection.SIZE];
         assertNull(PalettizedSections.readBlockIds(TestSections.createEndlessIdsSection(0, air, air)));
+    }
+
+    @Test
+    void readMetadataReturnsTheMetadataOfEachBlock() throws IOException {
+        final long SEED = 2;
+        final int DISTINCT_VALUES = 17;
+        int[] blockIds = TestSections.generateValues(SEED, DISTINCT_VALUES, TestSections.MAX_BLOCK_ID);
+        int[] metadata = TestSections.generateValues(SEED, DISTINCT_VALUES, TestSections.MAX_METADATA);
+        NBTTagCompound sectionTag = TestSections.createEndlessIdsSection(0, blockIds, metadata);
+        PalettizedFormat.convertEndlessIdsNbt(sectionTag);
+        assertArrayEquals(metadata, PalettizedSections.readMetadata(sectionTag));
     }
 
     @Test

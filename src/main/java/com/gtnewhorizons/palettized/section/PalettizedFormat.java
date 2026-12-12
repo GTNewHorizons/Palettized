@@ -97,15 +97,31 @@ public final class PalettizedFormat {
 
     /** @throws IllegalArgumentException if the tag is damaged or of another layout version */
     public static int[] readBlockIds(NBTTagCompound sectionTag) {
-        LocalStates states = new LocalStates();
-        // an index past the palette reads as the value 0. Air gets the value 0 first
-        states.getValue(0, 0);
         int[] blockIds = new int[PalettizedSection.SIZE];
-        readInts(sectionTag.getIntArray(TAG), states, null).copyValues(blockIds);
+        LocalStates states = readLocalStates(sectionTag, blockIds);
         for (int i = 0; i < blockIds.length; i++) {
             blockIds[i] = states.getBlockId(blockIds[i]);
         }
         return blockIds;
+    }
+
+    /** @throws IllegalArgumentException if the tag is damaged or of another layout version */
+    public static int[] readMetadata(NBTTagCompound sectionTag) {
+        int[] metadata = new int[PalettizedSection.SIZE];
+        LocalStates states = readLocalStates(sectionTag, metadata);
+        for (int i = 0; i < metadata.length; i++) {
+            metadata[i] = states.getMetadata(metadata[i]);
+        }
+        return metadata;
+    }
+
+    /** Overwrites {@code values} with the {@link LocalStates} value of each entry, and returns those states. */
+    private static LocalStates readLocalStates(NBTTagCompound sectionTag, int[] values) {
+        LocalStates states = new LocalStates();
+        // an index past the palette reads as the value 0. Air gets the value 0 first
+        states.getValue(0, 0);
+        readInts(sectionTag.getIntArray(TAG), states, null).copyValues(values);
+        return states;
     }
 
     public static void copySection(ExtendedBlockStorage from, ExtendedBlockStorage to) {
