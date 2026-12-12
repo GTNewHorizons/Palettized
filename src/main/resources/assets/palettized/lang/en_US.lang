@@ -4,3 +4,4 @@ palettized.chunkapi.install.1=This world will be converted to the Palettized Mod
 palettized.chunkapi.install.2=Every chunk is converted when the world loads. It may take a while.
 palettized.chunkapi.uninstall.1=This world was saved in the Palettized Mod format.
 palettized.chunkapi.uninstall.2=If this world is loaded without Palettized installed, chunk data will be lost.
+palettized.chunkapi.version_change=Chunks saved in another version of the Palettized format load empty.

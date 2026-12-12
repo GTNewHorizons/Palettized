@@ -17,7 +17,6 @@ import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
 import com.falsepattern.chunk.api.DataManager;
 import com.gtnewhorizons.palettized.Palettized;
-import com.gtnewhorizons.palettized.Tags;
 import com.gtnewhorizons.palettized.state.BlockStates;
 
 /**
@@ -39,9 +38,11 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
         return "blocks";
     }
 
+    // ChunkAPI warns and backs the world up when the version changes, so the version is the save layout and changes
+    // only with the format
     @Override
     public String version() {
-        return Tags.VERSION;
+        return Integer.toString(PalettizedFormat.LAYOUT_VERSION);
     }
 
     @Nullable
@@ -69,7 +70,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
     @Nullable
     @Override
     public String versionChangeMessage(String priorVersion) {
-        return null;
+        return version().equals(priorVersion) ? null : translateLines("palettized.chunkapi.version_change");
     }
 
     // a section saved before Palettized has EndlessIDs' tags in the section tag itself
