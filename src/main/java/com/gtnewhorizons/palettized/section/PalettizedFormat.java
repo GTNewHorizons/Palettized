@@ -95,6 +95,19 @@ public final class PalettizedFormat {
         sectionTag.setIntArray(TAG, writeInts(PalettizedArray.copyOf(values, null), states));
     }
 
+    /** @throws IllegalArgumentException if the tag is damaged or of another layout version */
+    public static int[] readBlockIds(NBTTagCompound sectionTag) {
+        LocalStates states = new LocalStates();
+        // an index past the palette reads as the value 0. Air gets the value 0 first
+        states.getValue(0, 0);
+        int[] blockIds = new int[PalettizedSection.SIZE];
+        readInts(sectionTag.getIntArray(TAG), states, null).copyValues(blockIds);
+        for (int i = 0; i < blockIds.length; i++) {
+            blockIds[i] = states.getBlockId(blockIds[i]);
+        }
+        return blockIds;
+    }
+
     public static void copySection(ExtendedBlockStorage from, ExtendedBlockStorage to) {
         PalettizedArray states = ((PalettizedSection) from).palettized$getStates()
             .copy();

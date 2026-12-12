@@ -112,6 +112,20 @@ public final class TestSections {
             new int[0]);
     }
 
+    /**
+     * Returns the ints of a section whose palette has one entry, of block ID {@code paletteBlockId}. Entry 1 has index
+     * 3, and index 3 is past the palette. The other entries have index 0.
+     */
+    public static int[] createDamagedIndexInts(int paletteBlockId) {
+        final int BITS = 2;
+        int[] words = new int[2 * PalettizedArray.countWords(PalettizedSection.SIZE, BITS)];
+        words[0] = 0b1100;
+        int[] header = { PalettizedFormat.LAYOUT_VERSION, BITS, 1, paletteBlockId, 0, 0, 1, PalettizedSection.SIZE };
+        int[] ints = Arrays.copyOf(header, header.length + words.length);
+        System.arraycopy(words, 0, ints, header.length, words.length);
+        return ints;
+    }
+
     /** Returns a section tag in EndlessIDs' format. The tag also has a light array that the rewrites don't change. */
     public static NBTTagCompound createEndlessIdsSection(int y, int[] blockIds, int[] metadata) {
         final int LIGHT_BYTES = PalettizedSection.SIZE / 2;

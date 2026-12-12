@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.Arrays;
 import java.util.stream.Stream;
 
 import net.minecraft.nbt.NBTTagCompound;
@@ -132,13 +131,7 @@ class PalettizedFormatTest {
     @Test
     void damagedIndicesReadAsStateZero() {
         final int PALETTE_BLOCK_ID = 5;
-        final int BITS = 2;
-        int[] words = new int[2 * PalettizedArray.countWords(PalettizedSection.SIZE, BITS)];
-        // entry 0 has index 0, and entry 1 has index 3, which is past the palette of one entry
-        words[0] = 0b1100;
-        int[] header = { PalettizedFormat.LAYOUT_VERSION, BITS, 1, PALETTE_BLOCK_ID, 0, 0, 1, PalettizedSection.SIZE };
-        int[] ints = Arrays.copyOf(header, header.length + words.length);
-        System.arraycopy(words, 0, ints, header.length, words.length);
+        int[] ints = TestSections.createDamagedIndexInts(PALETTE_BLOCK_ID);
         LocalStates states = new LocalStates();
         // `BlockStates` gives air the state value 0. The test numbers air first too
         states.getValue(0, 0);
