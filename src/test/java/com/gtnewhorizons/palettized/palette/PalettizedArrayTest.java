@@ -3,6 +3,7 @@ package com.gtnewhorizons.palettized.palette;
 import static com.gtnewhorizons.palettized.palette.TestArrays.readValues;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -146,16 +147,52 @@ class PalettizedArrayTest {
         }
     }
 
+    /**
+     * Three quarters of the values go unused, {@link PalettizedArray#narrow} keeps each value at the fewest bits.
+     */
+    @ParameterizedTest
+    @MethodSource("valuePools")
+    void narrowedArrayKeepsTheValuesAtTheFewestBits(int distinctValues, int maxValue) {
+        final int MAX_PALETTE_SIZE = 256;
+        Random random = new Random(SEED + Objects.hash(distinctValues, maxValue));
+        int[] pool = TestArrays.pickDistinct(random, distinctValues, maxValue);
+        int[] expected = fillFromPool(pool);
+        PalettizedArray array = PalettizedArray.copyOf(expected.clone(), Integer::valueOf);
+        int[] remainingPool = Arrays.copyOf(pool, Math.max(1, distinctValues / 4));
+        for (int i = 0; i < SECTION_SIZE; i++) {
+            expected[i] = remainingPool[i % remainingPool.length];
+            array = array.set(i, expected[i]);
+        }
+
+        PalettizedArray narrowed = array.narrow();
+
+        assertArrayEquals(expected, readValues(narrowed, SECTION_SIZE));
+        for (int i = 0; i < SECTION_SIZE; i++) {
+            assertEquals(Integer.valueOf(expected[i]), narrowed.getObject(i));
+        }
+        assertEquals(remainingPool.length <= MAX_PALETTE_SIZE ? remainingPool.length : 0, narrowed.getPaletteSize());
+        if (narrowed.getPaletteSize() > 0 && narrowed.getBits() > 0) {
+            int narrowerBits = narrowed.getBits() / 2;
+            assertTrue(narrowed.getPaletteSize() > 1 << narrowerBits);
+        }
+        assertSame(narrowed, narrowed.narrow());
+        writeRandomValues(random, narrowed, expected, pool);
+    }
+
+    /** {@link PalettizedArray#narrow} of a restored array with an entry whose index is past the palette returns it. */
+    @Test
+    void narrowKeepsIndexPastRestoredPalette() {
+        PalettizedArray array = restoreWithIndexPastPalette(1);
+
+        assertSame(array, array.narrow());
+    }
+
     /** An entry of a damaged save whose index is past the palette reads 0 after new values fill the palette. */
     @Test
     void indexPastRestoredPaletteKeepsReadingZero() {
-        final int BITS = 2;
         final int SAVED_VALUE = 5;
         final int NEW_VALUES = 3;
-        // entry 1 has index 3, and the palette has one value
-        int[] wordHalves = { 0b1100, 0 };
-        PalettizedArray array = PalettizedArray
-            .restore(SECTION_SIZE, BITS, new int[] { SAVED_VALUE }, wordHalves, null);
+        PalettizedArray array = restoreWithIndexPastPalette(SAVED_VALUE);
 
         for (int i = 0; i < NEW_VALUES; i++) {
             array = array.set(2 + i, SAVED_VALUE + 1 + i);
@@ -184,6 +221,13 @@ class PalettizedArrayTest {
             }
         }
         assertArrayEquals(new int[SECTION_SIZE], readValues(array, SECTION_SIZE));
+    }
+
+    /** Restores a 2-bit array whose palette has {@code savedValue} alone, and whose entry 1 has index 3. */
+    private static PalettizedArray restoreWithIndexPastPalette(int savedValue) {
+        final int BITS = 2;
+        int[] wordHalves = { 0b1100, 0 };
+        return PalettizedArray.restore(SECTION_SIZE, BITS, new int[] { savedValue }, wordHalves, null);
     }
 
     /** Returns entries that take the values of {@code pool} in turn. */

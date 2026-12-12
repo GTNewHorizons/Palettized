@@ -18,6 +18,12 @@ public interface PalettizedSection {
     /** Replaces the states, and counts the blocks for {@code isEmpty()} and random ticks. */
     void palettized$setStates(PalettizedArray states);
 
+    /**
+     * when blocks changed since the last call or the last {@link #palettized$setStates}
+     * Drops the states that no block has, and stores the indices in the fewest bits.
+     */
+    void palettized$narrowChangedStates();
+
     /** Sets the block and metadata of an entry in one step, and updates the block counts. */
     void palettized$setBlockState(int x, int y, int z, Block block, int metadata);
 }

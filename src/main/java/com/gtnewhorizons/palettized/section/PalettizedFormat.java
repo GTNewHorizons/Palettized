@@ -59,6 +59,7 @@ public final class PalettizedFormat {
 
     public static void writeNbt(ExtendedBlockStorage section, NBTTagCompound sectionTag) {
         PalettizedSection palettized = (PalettizedSection) section;
+        palettized.palettized$narrowChangedStates();
         sectionTag.setIntArray(TAG, writeInts(palettized.palettized$getStates(), RuntimeStates.INSTANCE));
     }
 

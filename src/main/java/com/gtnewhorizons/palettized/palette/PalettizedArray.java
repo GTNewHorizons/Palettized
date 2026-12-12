@@ -278,6 +278,43 @@ public final class PalettizedArray {
         return new PalettizedArray(this, bits, palette == null ? null : palette.clone(), paletteSize, null, null);
     }
 
+    /**
+     * Returns a copy without unused palette values at the fewest bits, or this array when that changes nothing. Values
+     * stored in the words get a palette again when {@link #MAX_PALETTE_SIZE} or fewer remain.
+     */
+    public PalettizedArray narrow() {
+        if (palette == null) {
+            int[] values = new int[size];
+            copyValues(values);
+            PalettizedArray packed = copyOf(values, resolver);
+            return packed.palette != null ? packed : this;
+        }
+        if (bits == 0) {
+            return this;
+        }
+        int[] counts = new int[1 << bits];
+        countEntriesPerIndex(counts);
+        int[] remap = new int[counts.length];
+        int[] usedValues = new int[paletteSize];
+        int usedSize = 0;
+        for (int i = 0; i < counts.length; i++) {
+            if (counts[i] == 0) {
+                continue;
+            }
+            if (i >= paletteSize) {
+                return this;
+            }
+            remap[i] = usedSize;
+            usedValues[usedSize++] = palette[i];
+        }
+        int narrowBits = usedSize == 1 ? 0 : countBitsToHold(usedSize - 1);
+        if (usedSize == paletteSize && narrowBits == bits) {
+            return this;
+        }
+        int[] narrowPalette = Arrays.copyOf(usedValues, 1 << narrowBits);
+        return new PalettizedArray(this, narrowBits, narrowPalette, usedSize, remap, null);
+    }
+
     /** Copies the values into the first {@code size} entries of {@code target}, reading one word at a time. */
     public void copyValues(int[] target) {
         int entry = 0;

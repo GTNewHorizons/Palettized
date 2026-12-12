@@ -51,6 +51,9 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     // publishes the words to other threads
     @Unique
     private volatile PalettizedArray palettized$states;
+    // true after a change to detect which chunks to try narrowing
+    @Unique
+    private boolean palettized$changed;
 
     @Inject(method = "<init>(IZ)V", at = @At("RETURN"))
     private void palettized$replaceArrays(CallbackInfo ci) {
@@ -67,6 +70,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     @Override
     public void palettized$setStates(PalettizedArray states) {
         palettized$states = states;
+        palettized$changed = false;
         palettized$recountBlocks();
     }
 
@@ -135,6 +139,18 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         }
         blockRefCount = blocks;
         tickRefCount = tickingBlocks;
+    }
+
+    @Override
+    public void palettized$narrowChangedStates() {
+        if (!palettized$changed) {
+            return;
+        }
+        palettized$changed = false;
+        PalettizedArray narrowed = palettized$states.narrow();
+        if (narrowed != palettized$states) {
+            palettized$states = narrowed;
+        }
     }
 
     // vanilla's method counts the blocks after a load reads the arrays. `palettized$setStates()` counts the blocks of
@@ -232,6 +248,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
 
     @Unique
     private void palettized$putState(int index, BlockState state) {
+        palettized$changed = true;
         // a state that the palette already has needs no lookup of its ID
         if (palettized$states.trySetObject(index, state)) {
             return;
