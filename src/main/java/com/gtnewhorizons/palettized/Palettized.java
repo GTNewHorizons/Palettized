@@ -1,5 +1,7 @@
 package com.gtnewhorizons.palettized;
 
+import java.util.Map;
+
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -11,6 +13,8 @@ import cpw.mods.fml.common.Mod;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
 import cpw.mods.fml.common.event.FMLPostInitializationEvent;
 import cpw.mods.fml.common.event.FMLPreInitializationEvent;
+import cpw.mods.fml.common.network.NetworkCheckHandler;
+import cpw.mods.fml.relauncher.Side;
 
 @Mod(
     modid = Palettized.MODID,
@@ -22,6 +26,13 @@ public class Palettized {
 
     public static final String MODID = "palettized";
     public static final Logger LOG = LogManager.getLogger(MODID);
+
+    // the chunk and block change packets of both sides are in Palettized's format, and FML accepts a server without
+    // the mod by default
+    @NetworkCheckHandler
+    public boolean isRemoteCompatible(Map<String, String> remoteVersions, Side side) {
+        return Tags.VERSION.equals(remoteVersions.get(MODID));
+    }
 
     /** @throws IllegalStateException if the {@code extendBlockItem} setting of EndlessIDs is off */
     @Mod.EventHandler
