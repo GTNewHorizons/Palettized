@@ -150,6 +150,29 @@ class PalettizedArrayTest {
     }
 
     /**
+     * An entry whose index is past a restored palette, as in a damaged save, keeps reading 0 when new values fill the
+     * palette.
+     */
+    @Test
+    void indexPastRestoredPaletteKeepsReadingZero() {
+        final int BITS = 2;
+        final int SAVED_VALUE = 5;
+        final int NEW_VALUES = 3;
+        // entry 1 has index 3, past the palette of one value
+        int[] wordHalves = { 0b1100, 0 };
+        PalettizedArray array = PalettizedArray
+            .restore(SECTION_SIZE, BITS, new int[] { SAVED_VALUE }, wordHalves, null);
+
+        for (int i = 0; i < NEW_VALUES; i++) {
+            array = array.set(2 + i, SAVED_VALUE + 1 + i);
+        }
+
+        assertEquals(0, array.get(1));
+        assertEquals(SAVED_VALUE, array.get(0));
+        assertEquals(SAVED_VALUE + NEW_VALUES, array.get(1 + NEW_VALUES));
+    }
+
+    /**
      * {@link PalettizedArray#set} of the value of a one-value array returns the array, and set() of another value
      * returns a copy. {@link PalettizedArray#trySetObject} returns true for the object of the value alone. The entries
      * stay 0.

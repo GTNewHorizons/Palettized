@@ -49,6 +49,9 @@ public final class PalettizedArray {
     private int paletteSize;
     @Nullable
     private PaletteIndex paletteIndex;
+    // true while a restored array can have an entry whose index is past the palette, as in a damaged save. Such an
+    // entry reads as the value 0
+    private boolean uncheckedPadding;
 
     /** @throws IllegalArgumentException if {@code size} is less than 1 */
     public PalettizedArray(int size, int initialValue, @Nullable IntFunction<Object> resolver) {
@@ -160,6 +163,7 @@ public final class PalettizedArray {
         for (int word = 0; word < words.length && 2 * word + 1 < wordHalves.length; word++) {
             words[word] = wordHalves[2 * word] & 0xFFFFFFFFL | (long) wordHalves[2 * word + 1] << Integer.SIZE;
         }
+        uncheckedPadding = palette != null && paletteSize < palette.length;
     }
 
     // copies the entries of `source` in index order, and maps each index through `remap` when `remap` isn't null.
@@ -169,6 +173,7 @@ public final class PalettizedArray {
         this(source.size, bits, palette, paletteSize, source.resolver);
         if (remap == null && used == null && bits == source.bits) {
             System.arraycopy(source.words, 0, words, 0, words.length);
+            uncheckedPadding = source.uncheckedPadding;
             return;
         }
         int entry = 0;
@@ -417,8 +422,14 @@ public final class PalettizedArray {
             return (value & ~mask) == 0 ? value : -1;
         }
         int found = paletteIndex != null ? paletteIndex.get(value) : findLinearly(value);
-        if (found >= 0 || paletteSize == palette.length) {
+        if (found >= 0) {
             return found;
+        }
+        if (uncheckedPadding) {
+            claimDamagedIndices();
+        }
+        if (paletteSize == palette.length) {
+            return -1;
         }
         int added = paletteSize;
         palette[added] = value;
@@ -441,6 +452,32 @@ public final class PalettizedArray {
             }
         }
         return -1;
+    }
+
+    // a new value takes the index paletteSize. The palette grows over each index past it that an entry has, so the
+    // entry keeps the value 0 of the padding, and a new value goes to an index that no entry has
+    private void claimDamagedIndices() {
+        uncheckedPadding = false;
+        int[] counts = new int[palette.length];
+        countEntriesPerIndex(counts);
+        int claimed = paletteSize;
+        for (int i = paletteSize; i < palette.length; i++) {
+            if (counts[i] > 0) {
+                claimed = i + 1;
+            }
+        }
+        for (int i = paletteSize; i < claimed; i++) {
+            if (objects != null) {
+                objects[i] = resolver.apply(palette[i]);
+            }
+            if (paletteIndex != null) {
+                paletteIndex.put(palette[i], i);
+            }
+        }
+        paletteSize = claimed;
+        if (paletteIndex == null && paletteSize > MAX_LINEAR_PALETTE_SIZE) {
+            indexPalette();
+        }
     }
 
     /**
