@@ -47,8 +47,8 @@ class WorldConversionTest {
 
     /**
      * A pass converts every section of every region folder, and a second pass rewrites nothing. A converted region file
-     * has no unused sectors, and keeps the timestamp of each chunk. A region file outside a folder named region is left
-     * alone.
+     * has no unused sectors and keeps the timestamp of each chunk. The pass doesn't change a region file outside a
+     * folder named region.
      */
     @Test
     void passConvertsEveryRegionFolder(@TempDir Path saveDirectory) throws IOException {
@@ -96,7 +96,7 @@ class WorldConversionTest {
 
     /**
      * A chunk that the game can't read keeps its bytes, and the other chunks of its region file convert. Each chunk
-     * position takes a turn as the damaged chunk. Damage in the middle of the stream reaches the NBT reader.
+     * position takes a turn as the damaged chunk. Damage mid-stream fails after the start of the stream decompresses.
      */
     @ParameterizedTest
     @MethodSource("damageCases")
@@ -116,8 +116,8 @@ class WorldConversionTest {
     }
 
     /**
-     * A chunk of more than 255 sectors with the count 255 in its location, as Hodgepodge saves one, keeps its whole
-     * record, and the other chunks of its region file convert.
+     * Hodgepodge saves a chunk of more than 255 sectors with the count 255 in its location. Such a chunk keeps its
+     * whole record, and the other chunks of its region file convert.
      */
     @Test
     void oversizedChunkKeepsItsWholeRecord(@TempDir Path saveDirectory) throws IOException {

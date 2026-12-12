@@ -38,8 +38,7 @@ public class PalettizedCore implements IFMLLoadingPlugin, IEarlyMixinLoader {
     }
 
     // FML calls getModContainerClass() before FMLDeobfTweaker registers the transformer that remaps Minecraft class
-    // names. The container uses Minecraft classes, and a class literal here would load the container before that
-    // transformer
+    // names. The container uses Minecraft classes, and a class literal here would load the container too early
     @Override
     public String getModContainerClass() {
         return "com.gtnewhorizons.palettized.world.PalettizedCoreContainer";

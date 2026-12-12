@@ -147,16 +147,13 @@ class PalettizedArrayTest {
         }
     }
 
-    /**
-     * An entry whose index is past a restored palette, as in a damaged save, keeps reading 0 when new values fill the
-     * palette.
-     */
+    /** An entry of a damaged save whose index is past the palette reads 0 after new values fill the palette. */
     @Test
     void indexPastRestoredPaletteKeepsReadingZero() {
         final int BITS = 2;
         final int SAVED_VALUE = 5;
         final int NEW_VALUES = 3;
-        // entry 1 has index 3, past the palette of one value
+        // entry 1 has index 3, and the palette has one value
         int[] wordHalves = { 0b1100, 0 };
         PalettizedArray array = PalettizedArray
             .restore(SECTION_SIZE, BITS, new int[] { SAVED_VALUE }, wordHalves, null);

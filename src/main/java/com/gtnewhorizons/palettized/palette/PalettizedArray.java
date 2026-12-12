@@ -13,11 +13,11 @@ import javax.annotation.Nullable;
  * long words. Past {@link #MAX_PALETTE_SIZE} values, the words store the values themselves.
  *
  * <p>
- * An array with a resolver keeps the object of each palette value, such as the {@code Block} of a block ID, and
+ * An array with a resolver keeps the object of each palette value, such as the {@code BlockState} of a state ID, and
  * {@link #getObject} returns the object without calling the resolver.
  *
  * <p>
- * {@link #set} returns a larger copy when the array doesn't have room for a value. Call set() from one thread at a
+ * {@link #set} returns a copy when the array doesn't have room for a value. Call set() from one thread at a
  * time, and publish the array it returns through a volatile field or a lock. Other threads may read this array, or
  * an array that set() replaced, without a lock. A read during a set() that adds a value to the palette can return
  * the value 0 or its object.
@@ -50,8 +50,8 @@ public final class PalettizedArray {
     private int paletteSize;
     @Nullable
     private PaletteIndex paletteIndex;
-    // true while a restored array can have an entry whose index is past the palette, as in a damaged save. Such an
-    // entry reads as the value 0
+    // true while a restored array can have an entry whose index is past the palette. A damaged save can have such an
+    // entry, and the entry reads as the value 0
     private boolean uncheckedPadding;
 
     /** @throws IllegalArgumentException if {@code size} is less than 1 */
@@ -232,7 +232,7 @@ public final class PalettizedArray {
     }
 
     /**
-     * Sets the entry at {@code index} to {@code value}. Returns this array, or a larger copy with the change when this
+     * Sets the entry at {@code index} to {@code value}. Returns this array, or a copy with the change when this
      * array doesn't have room for {@code value}.
      *
      * @throws IllegalArgumentException if {@code value} is negative
@@ -393,7 +393,7 @@ public final class PalettizedArray {
             "An array of " + bits + " bits whose words store the values themselves (expected a palette)");
     }
 
-    /** Returns the number of words that {@link #copyWordHalves} gives for {@code size} entries of {@code bits}. */
+    /** Returns the number of words of {@code size} entries of {@code bits}. A 0-bit array has one word. */
     public static int countWords(int size, int bits) {
         int valuesPerWord = countValuesPerWord(size, bits);
         return (size + valuesPerWord - 1) / valuesPerWord;
@@ -455,8 +455,9 @@ public final class PalettizedArray {
         return -1;
     }
 
-    // a new value takes the index paletteSize. The palette grows over each index past it that an entry has, so the
-    // entry keeps the value 0 of the padding, and a new value goes to an index that no entry has
+    // findOrAdd() puts a new value at the index `paletteSize`. The palette grows to cover each index past `paletteSize`
+    // that an entry has. Such an entry keeps the value 0 of the padding, and the next new value goes to an index that
+    // no entry has
     private void claimDamagedIndices() {
         uncheckedPadding = false;
         int[] counts = new int[palette.length];

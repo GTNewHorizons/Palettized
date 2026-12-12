@@ -13,16 +13,16 @@ import com.falsepattern.endlessids.managers.BlockMetaManager;
 import com.gtnewhorizons.palettized.section.EndlessIdsFormat;
 
 /**
- * Reads and writes the metadata palette of a section in EndlessIDs' format for code that calls EndlessIDs' manager
- * itself. ChunkAPI doesn't call the manager with Palettized loaded, but HydroEnergy creates the manager and calls it
- * for its own chunk packets.
+ * Reads and writes the metadata of a section's state palette in EndlessIDs' format for code that calls EndlessIDs'
+ * manager itself. ChunkAPI doesn't call the manager with Palettized loaded, but HydroEnergy creates the manager and
+ * calls it for its own chunk packets.
  */
 @Mixin(value = BlockMetaManager.class, remap = false)
 public abstract class MixinBlockMetaManager {
 
     /**
      * @author Palettized
-     * @reason The metadata palette replaces EndlessIDs' arrays
+     * @reason The state palette replaces EndlessIDs' arrays
      */
     @Overwrite
     public void writeToBuffer(Chunk chunk, int subChunkMask, boolean forceUpdate, ByteBuffer data) {
@@ -31,7 +31,7 @@ public abstract class MixinBlockMetaManager {
 
     /**
      * @author Palettized
-     * @reason The metadata palette replaces EndlessIDs' arrays
+     * @reason The state palette replaces EndlessIDs' arrays
      */
     @Overwrite
     public void readFromBuffer(Chunk chunk, int subChunkMask, boolean forceUpdate, ByteBuffer buffer) {
@@ -40,7 +40,7 @@ public abstract class MixinBlockMetaManager {
 
     /**
      * @author Palettized
-     * @reason The metadata palette replaces EndlessIDs' arrays
+     * @reason The state palette replaces EndlessIDs' arrays
      */
     @Overwrite
     public void writeToBuffer(Chunk chunk, ExtendedBlockStorage section, ByteBuffer data) {
@@ -49,7 +49,7 @@ public abstract class MixinBlockMetaManager {
 
     /**
      * @author Palettized
-     * @reason The metadata palette replaces EndlessIDs' arrays
+     * @reason The state palette replaces EndlessIDs' arrays
      */
     @Overwrite
     public void readFromBuffer(Chunk chunk, ExtendedBlockStorage section, ByteBuffer data) {
@@ -58,7 +58,7 @@ public abstract class MixinBlockMetaManager {
 
     /**
      * @author Palettized
-     * @reason The metadata palette replaces EndlessIDs' arrays
+     * @reason The state palette replaces EndlessIDs' arrays
      */
     @Overwrite
     public void writeSubChunkToNBT(Chunk chunk, ExtendedBlockStorage section, NBTTagCompound nbt) {
@@ -67,7 +67,7 @@ public abstract class MixinBlockMetaManager {
 
     /**
      * @author Palettized
-     * @reason The metadata palette replaces EndlessIDs' arrays
+     * @reason The state palette replaces EndlessIDs' arrays
      */
     @Overwrite
     public void readSubChunkFromNBT(Chunk chunk, ExtendedBlockStorage section, NBTTagCompound nbt) {
@@ -76,7 +76,7 @@ public abstract class MixinBlockMetaManager {
 
     /**
      * @author Palettized
-     * @reason The metadata palette replaces EndlessIDs' arrays
+     * @reason The state palette replaces EndlessIDs' arrays
      */
     @Overwrite
     public void cloneSubChunk(Chunk fromChunk, ExtendedBlockStorage from, ExtendedBlockStorage to) {

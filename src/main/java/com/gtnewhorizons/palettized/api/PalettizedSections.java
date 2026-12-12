@@ -43,7 +43,7 @@ public final class PalettizedSections {
     @Nullable
     private static int[] readSection(NBTTagCompound sectionTag, Function<NBTTagCompound, int[]> reader)
         throws IOException {
-        if (!PalettizedFormat.hasPalettes(sectionTag)) {
+        if (!PalettizedFormat.hasPalette(sectionTag)) {
             return null;
         }
         try {

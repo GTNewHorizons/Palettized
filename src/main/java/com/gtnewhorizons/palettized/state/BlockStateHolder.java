@@ -3,8 +3,7 @@ package com.gtnewhorizons.palettized.state;
 import javax.annotation.Nullable;
 
 /**
- * Gives each {@link net.minecraft.block.Block} an array of its states by metadata. {@code MixinBlock} implements this
- * interface.
+ * Gives each {@link net.minecraft.block.Block} an array of its states by metadata. {@code MixinBlock} adds the array.
  */
 public interface BlockStateHolder {
 

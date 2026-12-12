@@ -30,8 +30,7 @@ public class PalettizedCoreContainer extends DummyModContainer implements WorldA
     private static final String FORMAT_TAG = "format";
     private static final String SIGNATURE = "palettized";
 
-    // the worlds of this session whose pass failed. Their level.dat stays unsigned, so the next load runs the pass
-    // again
+    // the worlds of this session whose pass failed. Their level.dat stays unsigned, so the next load reruns the pass
     private final Set<SaveHandler> unconvertedWorlds = Collections.newSetFromMap(new WeakHashMap<>());
 
     public PalettizedCoreContainer() {

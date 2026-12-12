@@ -86,7 +86,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
 
     @Override
     public void readSubChunkFromNBT(Chunk chunk, ExtendedBlockStorage section, NBTTagCompound sectionTag) {
-        if (PalettizedFormat.hasPalettes(sectionTag)) {
+        if (PalettizedFormat.hasPalette(sectionTag)) {
             PalettizedFormat.readNbt(chunk, section, sectionTag);
             return;
         }

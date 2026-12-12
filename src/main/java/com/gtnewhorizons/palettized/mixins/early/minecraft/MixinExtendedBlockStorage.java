@@ -173,8 +173,9 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         palettized$replaceBlock(index, palettized$getState(index), block, palettized$maskMetadata(metadata));
     }
 
-    // vanilla's Chunk constructor passes byte metadata, sign-extended. Vanilla's NibbleArray keeps the low 4 bits of a
-    // negative value, and so does EndlessIDs in a section without its wider metadata arrays
+    // vanilla's Chunk constructor passes metadata bytes as ints, so a byte of 128 or more arrives negative. Vanilla's
+    // NibbleArray keeps the low 4 bits of a negative value, and EndlessIDs does too in a section without its wider
+    // metadata arrays
     @Unique
     private static int palettized$maskMetadata(int metadata) {
         final int NIBBLE_MASK = 0xF;
@@ -396,7 +397,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     @Unique
     private static UnsupportedOperationException palettized$rejectArrayWrite() {
         return new UnsupportedOperationException(
-            "Palettized stores the blocks of a section in palettes, and has no EndlessIDs arrays to write "
+            "Palettized stores the blocks of a section in one palette of states, and has no EndlessIDs arrays to write "
                 + "(expected eid$setID() and eid$setMetadata())");
     }
 }

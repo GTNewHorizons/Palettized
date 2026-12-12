@@ -67,7 +67,7 @@ public final class WorldConversion {
         try {
             regionFiles = findRegionFiles(saveDirectory);
         } catch (IOException | UncheckedIOException exception) {
-            Palettized.LOG.error("pass.unreadable directory={}", saveDirectory, exception);
+            Palettized.LOG.error("pass.directory.unreadable directory={}", saveDirectory, exception);
             Tally tally = new Tally();
             tally.failedFiles.incrementAndGet();
             return tally.toResult(0);
@@ -224,8 +224,7 @@ public final class WorldConversion {
         private static final int CHUNKS = CHUNKS_PER_SIDE * CHUNKS_PER_SIDE;
         // a sector of chunk locations, then a sector of timestamps
         private static final int HEADER_SECTORS = 2;
-        // a location keeps the sector count in its low byte. Hodgepodge saves a chunk of more sectors with the count
-        // 255, and reads the sector count from the record's length
+        // a location has the sector count in its low byte. Hodgepodge saves a chunk of more sectors with the count 255
         private static final int MAX_RECORD_SECTORS = 255;
         private static final int SECTOR_COUNT_BITS = 8;
         private static final int SECTOR_COUNT_MASK = 0xFF;
@@ -251,7 +250,7 @@ public final class WorldConversion {
             try {
                 int convertedChunks;
                 try (FileChannel source = FileChannel.open(regionFile, StandardOpenOption.READ)) {
-                    // vanilla's RegionFile treats a file shorter than its header as a new region without chunks
+                    // a file shorter than the two header sectors doesn't have a whole header to convert
                     if (source.size() < HEADER_SECTORS * SECTOR_BYTES) {
                         return;
                     }
@@ -341,7 +340,9 @@ public final class WorldConversion {
 
         /**
          * Returns the record to write for the chunk. A chunk with sections in EndlessIDs' format gets a new record, and
-         * another chunk keeps its own bytes. A chunk that the game can't read keeps all of its sectors.
+         * another chunk keeps its own bytes. A chunk whose length the game can't read keeps all of its sectors, and a
+         * chunk whose NBT the game can't read keeps its record. A converted chunk that no longer fits in 255 sectors
+         * keeps its record too.
          */
         private byte[] convertRecord(byte[] sectors, int chunk) {
             int length = ByteBuffer.wrap(sectors)
@@ -363,8 +364,8 @@ public final class WorldConversion {
             try {
                 chunkTag = readChunkTag(record);
             } catch (IOException | RuntimeException exception) {
-                // vanilla's NBT reader throws ReportedException for damage past the start of the stream, and
-                // NullPointerException or NegativeArraySizeException for a damaged tag
+                // for a damaged tag in a record that decompresses, vanilla's NBT reader throws ReportedException,
+                // NullPointerException or NegativeArraySizeException
                 reportUnreadable(chunk, exception);
                 return record;
             }
@@ -416,7 +417,7 @@ public final class WorldConversion {
             int convertedSections = 0;
             for (int i = 0; i < sections.tagCount(); i++) {
                 NBTTagCompound sectionTag = sections.getCompoundTagAt(i);
-                if (!PalettizedFormat.hasPalettes(sectionTag)) {
+                if (!PalettizedFormat.hasPalette(sectionTag)) {
                     PalettizedFormat.convertEndlessIdsNbt(sectionTag);
                     convertedSections++;
                 }
@@ -485,7 +486,7 @@ public final class WorldConversion {
             }
             NBTTagList sections = readSections(chunkTag);
             for (int i = 0; i < sections.tagCount(); i++) {
-                if (!PalettizedFormat.hasPalettes(sections.getCompoundTagAt(i))) {
+                if (!PalettizedFormat.hasPalette(sections.getCompoundTagAt(i))) {
                     return false;
                 }
             }

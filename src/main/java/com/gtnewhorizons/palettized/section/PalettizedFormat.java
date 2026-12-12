@@ -43,7 +43,7 @@ public final class PalettizedFormat {
     public static final int LAYOUT_VERSION = 2;
 
     // the bytes of a section's packet at its largest. The palette has an entry for each block, and an entry takes a
-    // 4-byte block ID VarInt, a 3-byte metadata VarInt and a 1-byte count. Each index takes 16 bits
+    // 4-byte block ID VarInt, a 3-byte metadata VarInt and a 1-byte stored property count. Each index takes 16 bits
     public static final int MAX_SECTION_PACKET_BYTES = 1 + 5
         + PalettizedSection.SIZE * (4 + 3 + 1)
         + PalettizedSection.SIZE * Short.BYTES;
@@ -53,7 +53,7 @@ public final class PalettizedFormat {
 
     private PalettizedFormat() {}
 
-    public static boolean hasPalettes(NBTTagCompound sectionTag) {
+    public static boolean hasPalette(NBTTagCompound sectionTag) {
         return sectionTag.hasKey(TAG);
     }
 

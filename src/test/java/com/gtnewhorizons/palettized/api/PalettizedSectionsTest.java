@@ -29,7 +29,7 @@ class PalettizedSectionsTest {
     }
 
     @Test
-    void sectionWithoutPalettesReadsAsNull() throws IOException {
+    void sectionWithoutPaletteReadsAsNull() throws IOException {
         int[] air = new int[PalettizedSection.SIZE];
         assertNull(PalettizedSections.readBlockIds(TestSections.createEndlessIdsSection(0, air, air)));
     }
