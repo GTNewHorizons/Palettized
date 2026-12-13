@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.stream.Stream;
 
 import net.minecraft.nbt.NBTTagCompound;
@@ -15,27 +14,37 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import com.gtnewhorizons.palettized.palette.PalettizedArray;
+import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
+import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArrayCodec;
 
-/** Checks that {@link PalettizedFormat} reads back what it writes, and reads damaged input as air or rejects it. */
+/**
+ * Checks that {@link PalettizedFormat} and {@link StateCodec} as the value codec read back the block ID and
+ * metadata of each entry, and reject a palette value with stored properties.
+ */
 class PalettizedFormatTest {
 
     private static final long SEED = 1;
 
-    /**
-     * A saved section reads back the block ID and metadata of each entry. A section has as many states as the pool has
-     * values, so the pool of 257 values reaches the 16-bit layout.
-     */
+    /** Returns each value pool in each {@link Form}. */
+    static Stream<Arguments> roundTripCases() {
+        return TestSections.valuePools()
+            .flatMap(
+                pool -> Stream.of(Form.values())
+                    .map(form -> Arguments.of(pool.get()[0], pool.get()[1], form)));
+    }
+
+    /** A section has as many states as the pool has values, so the pool of 257 values reaches 16-bit indices. */
     @ParameterizedTest
-    @MethodSource("com.gtnewhorizons.palettized.section.TestSections#valuePools")
-    void savedIntsReadBackTheSectionWritten(int distinctValues, int maxValue) {
+    @MethodSource("roundTripCases")
+    void readBackHasTheBlocksWritten(int distinctValues, int maxValue, Form form) {
         int[] blockIds = TestSections.generateValues(SEED, distinctValues, maxValue);
         int[] metadata = TestSections.deriveMetadata(blockIds);
         LocalStates written = new LocalStates();
-        PalettizedArray states = PalettizedArray.copyOf(TestSections.encodeStates(written, blockIds, metadata), null);
+        PalettizedArray<?> states = PalettizedArray
+            .copyOf(TestSections.encodeStates(written, blockIds, metadata), null);
 
         LocalStates readStates = new LocalStates();
-        PalettizedArray read = PalettizedFormat.readInts(PalettizedFormat.writeInts(states, written), readStates, null);
+        PalettizedArray<?> read = form.writeAndRead(states, written, readStates);
 
         assertArrayEquals(blockIds, TestSections.decodeBlockIds(readStates, read));
         assertArrayEquals(metadata, TestSections.decodeMetadata(readStates, read));
@@ -44,8 +53,8 @@ class PalettizedFormatTest {
     /**
      * Converting a section tag replaces EndlessIDs' block tags with a palette of the same pairs, and
      * {@link PalettizedFormat#readBlockIds} and {@link PalettizedFormat#readMetadata} read back the pairs. The section
-     * has more than 256 pairs, so the palette takes the 16-bit layout. {@link #savedIntsReadBackTheSectionWritten}
-     * covers the other layouts.
+     * has more than 256 pairs, so the palette takes 16-bit indices. {@link #readBackHasTheBlocksWritten} covers the
+     * other widths.
      */
     @Test
     void conversionKeepsTheBlocksAndTheOtherTags() {
@@ -60,8 +69,8 @@ class PalettizedFormatTest {
         PalettizedFormat.convertEndlessIdsNbt(sectionTag);
 
         LocalStates readStates = new LocalStates();
-        PalettizedArray read = PalettizedFormat
-            .readInts(sectionTag.getIntArray(PalettizedFormat.TAG), readStates, null);
+        PalettizedArray<?> read = PalettizedArrayCodec
+            .readInts(sectionTag.getIntArray(PalettizedFormat.TAG), PalettizedSection.SIZE, readStates, null);
         assertArrayEquals(blockIds, TestSections.decodeBlockIds(readStates, read));
         assertArrayEquals(metadata, TestSections.decodeMetadata(readStates, read));
         assertArrayEquals(blockIds, PalettizedFormat.readBlockIds(sectionTag));
@@ -73,43 +82,49 @@ class PalettizedFormatTest {
         assertArrayEquals(light, sectionTag.getByteArray("BlockLight"));
     }
 
-    /**
-     * Returns each value pool once in each byte order. {@link PalettizedArray#putWordHalves} writes in the byte order
-     * of the buffer.
-     */
-    static Stream<Arguments> packetCases() {
-        return TestSections.valuePools()
-            .flatMap(
-                pool -> Stream.of(ByteOrder.BIG_ENDIAN, ByteOrder.LITTLE_ENDIAN)
-                    .map(order -> Arguments.of(pool.get()[0], pool.get()[1], order)));
-    }
+    @Test
+    void readRejectsAValueWithStoredProperties() {
+        final int FIRST_STORED_COUNT_INDEX = 6;
+        int[] blockIds = TestSections.generateValues(SEED, 17, TestSections.MAX_BLOCK_ID);
+        LocalStates states = new LocalStates();
+        int[] ints = PalettizedArrayCodec.writeInts(
+            PalettizedArray
+                .copyOf(TestSections.encodeStates(states, blockIds, TestSections.deriveMetadata(blockIds)), null),
+            states);
+        ints[FIRST_STORED_COUNT_INDEX] = 1;
 
-    @ParameterizedTest
-    @MethodSource("packetCases")
-    void packetReadsBackTheStatesWritten(int distinctValues, int maxValue, ByteOrder order) {
-        int[] blockIds = TestSections.generateValues(SEED, distinctValues, maxValue);
-        int[] metadata = TestSections.deriveMetadata(blockIds);
-        LocalStates written = new LocalStates();
-        PalettizedArray states = PalettizedArray.copyOf(TestSections.encodeStates(written, blockIds, metadata), null);
-        ByteBuffer buffer = ByteBuffer.allocate(PalettizedFormat.MAX_SECTION_PACKET_BYTES)
-            .order(order);
-
-        PalettizedFormat.writePacketStates(states, written, buffer);
-        int position = buffer.position();
-        buffer.flip();
-
-        LocalStates readStates = new LocalStates();
-        PalettizedArray read = PalettizedFormat.readPacketStates(buffer, readStates, null);
-        assertArrayEquals(blockIds, TestSections.decodeBlockIds(readStates, read));
-        assertArrayEquals(metadata, TestSections.decodeMetadata(readStates, read));
-        assertEquals(position, buffer.position());
-    }
-
-    @ParameterizedTest
-    @MethodSource("com.gtnewhorizons.palettized.section.TestSections#damagedPalettizedInts")
-    void rejectsDamagedAndOtherLayouts(int[] damagedInts) {
         assertThrows(
             IllegalArgumentException.class,
-            () -> PalettizedFormat.readInts(damagedInts, new LocalStates(), null));
+            () -> PalettizedArrayCodec.readInts(ints, PalettizedSection.SIZE, new LocalStates(), null));
+    }
+
+    /** The forms that {@link PalettizedFormat} writes a section in: NBT ints and a packet. */
+    enum Form {
+
+        INTS {
+
+            @Override
+            PalettizedArray<?> writeAndRead(PalettizedArray<?> states, LocalStates written, LocalStates readStates) {
+                int[] ints = PalettizedArrayCodec.writeInts(states, written);
+                return PalettizedArrayCodec.readInts(ints, PalettizedSection.SIZE, readStates, null);
+            }
+        },
+        PACKET {
+
+            /**
+             * The buffer has {@link PalettizedFormat#MAX_SECTION_PACKET_BYTES}, so a larger packet overflows it and
+             * fails the test.
+             */
+            @Override
+            PalettizedArray<?> writeAndRead(PalettizedArray<?> states, LocalStates written, LocalStates readStates) {
+                ByteBuffer buffer = ByteBuffer.allocate(PalettizedFormat.MAX_SECTION_PACKET_BYTES);
+                PalettizedArrayCodec.writePacket(states, written, buffer);
+                buffer.flip();
+                return PalettizedArrayCodec.readPacket(buffer, PalettizedSection.SIZE, readStates, null);
+            }
+        };
+
+        abstract PalettizedArray<?> writeAndRead(PalettizedArray<?> states, LocalStates written,
+            LocalStates readStates);
     }
 }

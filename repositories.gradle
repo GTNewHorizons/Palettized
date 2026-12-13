@@ -8,4 +8,5 @@ repositories {
             includeGroup("com.falsepattern")
         }
     }
+    mavenLocal()
 }

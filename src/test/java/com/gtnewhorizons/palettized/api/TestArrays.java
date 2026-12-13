@@ -1,4 +1,4 @@
-package com.gtnewhorizons.palettized.palette;
+package com.gtnewhorizons.palettized.api;
 
 import java.util.LinkedHashSet;
 import java.util.Random;
@@ -7,7 +7,9 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.params.provider.Arguments;
 
-/** Generates the value pools of {@link PalettizedArray} tests, and reads arrays for a test to compare. */
+import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
+
+/** Generates the value pools of section tests, and reads a {@link PalettizedArray} for a test to compare. */
 public final class TestArrays {
 
     private TestArrays() {}
@@ -41,7 +43,7 @@ public final class TestArrays {
             .toArray();
     }
 
-    public static int[] readValues(PalettizedArray array, int size) {
+    public static int[] readValues(PalettizedArray<?> array, int size) {
         int[] values = new int[size];
         array.copyValues(values);
         return values;

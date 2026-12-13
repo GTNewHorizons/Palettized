@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.falsepattern.endlessids.Hooks;
 import com.falsepattern.endlessids.mixin.helpers.SubChunkBlockHook;
-import com.gtnewhorizons.palettized.palette.PalettizedArray;
+import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizons.palettized.section.EndlessIdsFormat;
 import com.gtnewhorizons.palettized.section.PalettizedSection;
 import com.gtnewhorizons.palettized.state.BlockState;
@@ -33,7 +33,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     // sections and sections of only air share this array until a set() of another state or a load replaces the
     // section's array
     @Unique
-    private static final PalettizedArray palettized$AIR = new PalettizedArray(
+    private static final PalettizedArray<BlockState> palettized$AIR = new PalettizedArray<>(
         SIZE,
         BlockStates.AIR.getId(),
         BlockStates::getStateById);
@@ -50,7 +50,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     // PalettizedArray fills the words of a new array after the array's final fields freeze. The volatile store
     // publishes the words to other threads
     @Unique
-    private volatile PalettizedArray palettized$states;
+    private volatile PalettizedArray<BlockState> palettized$states;
     // true after a change to detect which chunks to try narrowing
     @Unique
     private boolean palettized$changed;
@@ -63,12 +63,12 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     }
 
     @Override
-    public PalettizedArray palettized$getStates() {
+    public PalettizedArray<BlockState> palettized$getStates() {
         return palettized$states;
     }
 
     @Override
-    public void palettized$setStates(PalettizedArray states) {
+    public void palettized$setStates(PalettizedArray<BlockState> states) {
         palettized$states = states;
         palettized$changed = false;
         palettized$recountBlocks();
@@ -93,23 +93,24 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     @Unique
     private void palettized$countBlocksByPalette() {
         final int MAX_SINGLE_STATE_PASSES = 2;
-        PalettizedArray states = palettized$states;
+        PalettizedArray<BlockState> states = palettized$states;
         int countedStates = 0;
         for (int i = 0; i < states.getPaletteSize(); i++) {
-            Block block = ((BlockState) states.getPaletteObject(i)).getBlock();
+            Block block = states.getPaletteObject(i)
+                .getBlock();
             if (block == Blocks.air || block.getTickRandomly()) {
                 countedStates++;
             }
         }
         int[] counts = null;
         if (countedStates > MAX_SINGLE_STATE_PASSES) {
-            counts = new int[1 << states.getBits()];
-            states.countEntriesPerIndex(counts);
+            counts = states.countEntriesPerIndex();
         }
         int airBlocks = 0;
         int tickingBlocks = 0;
         for (int i = 0; i < states.getPaletteSize(); i++) {
-            Block block = ((BlockState) states.getPaletteObject(i)).getBlock();
+            Block block = states.getPaletteObject(i)
+                .getBlock();
             boolean isAir = block == Blocks.air;
             if (isAir || block.getTickRandomly()) {
                 int entries = counts != null ? counts[i] : states.countEntriesWithIndex(i);
@@ -147,7 +148,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
             return;
         }
         palettized$changed = false;
-        PalettizedArray narrowed = palettized$states.narrow();
+        PalettizedArray<BlockState> narrowed = palettized$states.narrow();
         if (narrowed != palettized$states) {
             palettized$states = narrowed;
         }
@@ -162,7 +163,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
 
     @Unique
     private BlockState palettized$getState(int index) {
-        return (BlockState) palettized$states.getObject(index);
+        return palettized$states.getObject(index);
     }
 
     /**
@@ -249,11 +250,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     @Unique
     private void palettized$putState(int index, BlockState state) {
         palettized$changed = true;
-        // a state that the palette already has needs no lookup of its ID
-        if (palettized$states.trySetObject(index, state)) {
-            return;
-        }
-        PalettizedArray updated = palettized$states.set(index, state.getId());
+        PalettizedArray<BlockState> updated = palettized$states.set(index, state.getId());
         // a volatile store costs a fence, and set() usually returns the same array
         if (updated != palettized$states) {
             palettized$states = updated;

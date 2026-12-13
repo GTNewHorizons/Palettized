@@ -1,6 +1,6 @@
 package com.gtnewhorizons.palettized.section;
 
-import static com.gtnewhorizons.palettized.palette.TestArrays.readValues;
+import static com.gtnewhorizons.palettized.api.TestArrays.readValues;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -16,7 +16,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import com.gtnewhorizons.palettized.palette.PalettizedArray;
+import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 
 /** Checks that {@link EndlessIdsFormat} reads back what it writes, and reads EndlessIDs' layout. */
 class EndlessIdsFormatTest {

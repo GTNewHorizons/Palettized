@@ -9,8 +9,9 @@ import net.minecraft.nbt.NBTTagCompound;
 
 import org.junit.jupiter.params.provider.Arguments;
 
-import com.gtnewhorizons.palettized.palette.PalettizedArray;
-import com.gtnewhorizons.palettized.palette.TestArrays;
+import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
+import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArrayCodec;
+import com.gtnewhorizons.palettized.api.TestArrays;
 
 /** Generates the values and the saved tags of sections for tests. */
 public final class TestSections {
@@ -59,7 +60,7 @@ public final class TestSections {
         return values;
     }
 
-    public static int[] decodeBlockIds(StateCodec states, PalettizedArray array) {
+    public static int[] decodeBlockIds(StateCodec states, PalettizedArray<?> array) {
         int[] values = new int[PalettizedSection.SIZE];
         array.copyValues(values);
         for (int i = 0; i < values.length; i++) {
@@ -68,7 +69,7 @@ public final class TestSections {
         return values;
     }
 
-    public static int[] decodeMetadata(StateCodec states, PalettizedArray array) {
+    public static int[] decodeMetadata(StateCodec states, PalettizedArray<?> array) {
         int[] values = new int[PalettizedSection.SIZE];
         array.copyValues(values);
         for (int i = 0; i < values.length; i++) {
@@ -78,42 +79,14 @@ public final class TestSections {
     }
 
     /**
-     * Returns the ints of a section with a generated palette in each damaged form that
-     * {@link PalettizedFormat#readInts} rejects.
-     */
-    public static Stream<int[]> damagedPalettizedInts() {
-        final long SEED = 4;
-        final int FIRST_STORED_COUNT = 5;
-        int[] blockIds = generateValues(SEED, 17, MAX_BLOCK_ID);
-        LocalStates states = new LocalStates();
-        int[] valid = PalettizedFormat
-            .writeInts(PalettizedArray.copyOf(encodeStates(states, blockIds, deriveMetadata(blockIds)), null), states);
-        int[] otherVersion = valid.clone();
-        otherVersion[0] = PalettizedFormat.LAYOUT_VERSION + 1;
-        int[] oddBits = valid.clone();
-        oddBits[1] = 3;
-        int[] emptyPalette = valid.clone();
-        emptyPalette[2] = 0;
-        int[] storedProperties = valid.clone();
-        storedProperties[FIRST_STORED_COUNT] = 1;
-        return Stream.of(
-            Arrays.copyOf(valid, valid.length - 1),
-            otherVersion,
-            oddBits,
-            emptyPalette,
-            storedProperties,
-            new int[0]);
-    }
-
-    /**
      * Returns the ints of a section whose palette has one entry, of block ID {@code paletteBlockId}. Entry 1 has index
      * 3, and index 3 is past the palette. The other entries have index 0.
      */
     public static int[] createDamagedIndexInts(int paletteBlockId) {
         final int BITS = 2;
-        int[] words = new int[2 * PalettizedArray.countWords(PalettizedSection.SIZE, BITS)];
+        int[] words = new int[PalettizedSection.SIZE * BITS / Integer.SIZE];
         words[0] = 0b1100;
-        int[] header = { PalettizedFormat.LAYOUT_VERSION, BITS, 1, paletteBlockId, 0, 0, 1, PalettizedSection.SIZE };
+        int[] header = { PalettizedArrayCodec.LAYOUT_VERSION, PalettizedSection.SIZE, BITS, 1, paletteBlockId, 0, 0 };
         int[] ints = Arrays.copyOf(header, header.length + words.length);
         System.arraycopy(words, 0, ints, header.length, words.length);
         return ints;

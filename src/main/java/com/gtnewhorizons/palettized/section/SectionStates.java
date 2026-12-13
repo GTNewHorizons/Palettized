@@ -2,7 +2,7 @@ package com.gtnewhorizons.palettized.section;
 
 import java.util.function.ToIntFunction;
 
-import com.gtnewhorizons.palettized.palette.PalettizedArray;
+import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizons.palettized.state.BlockState;
 import com.gtnewhorizons.palettized.state.BlockStates;
 
@@ -14,25 +14,25 @@ public final class SectionStates {
 
     private SectionStates() {}
 
-    public static PalettizedArray copyBlockIds(PalettizedArray states) {
+    public static PalettizedArray<?> copyBlockIds(PalettizedArray<?> states) {
         return copyComponent(states, BlockState::getBlockId);
     }
 
-    public static PalettizedArray copyMetadata(PalettizedArray states) {
+    public static PalettizedArray<?> copyMetadata(PalettizedArray<?> states) {
         return copyComponent(states, BlockState::getMetadata);
     }
 
     /** Overwrites {@code blockIds} with the block ID of each entry of {@code states}. */
-    public static void copyBlockIds(PalettizedArray states, int[] blockIds) {
+    public static void copyBlockIds(PalettizedArray<?> states, int[] blockIds) {
         copyComponent(states, blockIds, BlockState::getBlockId);
     }
 
     /** Overwrites {@code metadata} with the metadata of each entry of {@code states}. */
-    public static void copyMetadata(PalettizedArray states, int[] metadata) {
+    public static void copyMetadata(PalettizedArray<?> states, int[] metadata) {
         copyComponent(states, metadata, BlockState::getMetadata);
     }
 
-    public static PalettizedArray joinStates(PalettizedArray blockIds, PalettizedArray metadata) {
+    public static PalettizedArray<BlockState> joinStates(PalettizedArray<?> blockIds, PalettizedArray<?> metadata) {
         int[] blockIdValues = new int[PalettizedSection.SIZE];
         int[] metadataValues = new int[PalettizedSection.SIZE];
         blockIds.copyValues(blockIdValues);
@@ -41,7 +41,7 @@ public final class SectionStates {
     }
 
     /** Overwrites {@code blockIds} with the state IDs. */
-    static PalettizedArray joinStates(int[] blockIds, int[] metadata) {
+    static PalettizedArray<BlockState> joinStates(int[] blockIds, int[] metadata) {
         int previousBlockId = -1;
         int previousMetadata = -1;
         int stateId = 0;
@@ -57,13 +57,13 @@ public final class SectionStates {
         return PalettizedArray.copyOf(blockIds, BlockStates::getStateById);
     }
 
-    private static PalettizedArray copyComponent(PalettizedArray states, ToIntFunction<BlockState> component) {
+    private static PalettizedArray<?> copyComponent(PalettizedArray<?> states, ToIntFunction<BlockState> component) {
         int[] values = new int[PalettizedSection.SIZE];
         copyComponent(states, values, component);
         return PalettizedArray.copyOf(values, null);
     }
 
-    private static void copyComponent(PalettizedArray states, int[] values, ToIntFunction<BlockState> component) {
+    private static void copyComponent(PalettizedArray<?> states, int[] values, ToIntFunction<BlockState> component) {
         states.copyValues(values);
         int previousStateId = -1;
         int previousValue = 0;

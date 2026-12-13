@@ -2,7 +2,8 @@ package com.gtnewhorizons.palettized.section;
 
 import net.minecraft.block.Block;
 
-import com.gtnewhorizons.palettized.palette.PalettizedArray;
+import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
+import com.gtnewhorizons.palettized.state.BlockState;
 
 /**
  * The state palette that {@code MixinExtendedBlockStorage} adds to
@@ -13,10 +14,10 @@ public interface PalettizedSection {
 
     int SIZE = 4096;
 
-    PalettizedArray palettized$getStates();
+    PalettizedArray<BlockState> palettized$getStates();
 
     /** Replaces the states, and counts the blocks for {@code isEmpty()} and random ticks. */
-    void palettized$setStates(PalettizedArray states);
+    void palettized$setStates(PalettizedArray<BlockState> states);
 
     /**
      * when blocks changed since the last call or the last {@link #palettized$setStates}

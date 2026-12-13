@@ -10,7 +10,7 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
-import com.gtnewhorizons.palettized.palette.PalettizedArray;
+import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 
 /**
  * Reads and writes the block IDs or the metadata of a section in the arrays of EndlessIDs' saves and packets. The
@@ -31,36 +31,36 @@ public enum EndlessIdsFormat {
     BLOCK_IDS(new String[] { "Blocks", "Add", "BlocksB2Hi", "BlocksB3" }, new int[] { 8, 4, 4, 8 }, "Blocks16", 0) {
 
         @Override
-        PalettizedArray getArray(PalettizedSection section) {
+        PalettizedArray<?> getArray(PalettizedSection section) {
             return SectionStates.copyBlockIds(section.palettized$getStates());
         }
 
         @Override
-        void copyStateValues(PalettizedArray states, int[] values) {
+        void copyStateValues(PalettizedArray<?> states, int[] values) {
             SectionStates.copyBlockIds(states, values);
         }
 
         @Override
-        void setArray(PalettizedSection section, PalettizedArray array) {
-            PalettizedArray metadata = SectionStates.copyMetadata(section.palettized$getStates());
+        void setArray(PalettizedSection section, PalettizedArray<?> array) {
+            PalettizedArray<?> metadata = SectionStates.copyMetadata(section.palettized$getStates());
             section.palettized$setStates(SectionStates.joinStates(array, metadata));
         }
     },
     METADATA(new String[] { "Data", "Data1High", "Data2" }, new int[] { 4, 4, 8 }, "Data16", 1) {
 
         @Override
-        PalettizedArray getArray(PalettizedSection section) {
+        PalettizedArray<?> getArray(PalettizedSection section) {
             return SectionStates.copyMetadata(section.palettized$getStates());
         }
 
         @Override
-        void copyStateValues(PalettizedArray states, int[] values) {
+        void copyStateValues(PalettizedArray<?> states, int[] values) {
             SectionStates.copyMetadata(states, values);
         }
 
         @Override
-        void setArray(PalettizedSection section, PalettizedArray array) {
-            PalettizedArray blockIds = SectionStates.copyBlockIds(section.palettized$getStates());
+        void setArray(PalettizedSection section, PalettizedArray<?> array) {
+            PalettizedArray<?> blockIds = SectionStates.copyBlockIds(section.palettized$getStates());
             section.palettized$setStates(SectionStates.joinStates(blockIds, array));
         }
     };
@@ -93,12 +93,12 @@ public enum EndlessIdsFormat {
         ((PalettizedSection) section).palettized$setStates(SectionStates.joinStates(blockIds, metadata));
     }
 
-    abstract PalettizedArray getArray(PalettizedSection section);
+    abstract PalettizedArray<?> getArray(PalettizedSection section);
 
-    abstract void setArray(PalettizedSection section, PalettizedArray array);
+    abstract void setArray(PalettizedSection section, PalettizedArray<?> array);
 
     /** Overwrites {@code values} with the block ID or the metadata of each entry of {@code states}. */
-    abstract void copyStateValues(PalettizedArray states, int[] values);
+    abstract void copyStateValues(PalettizedArray<?> states, int[] values);
 
     public void writeNbt(ExtendedBlockStorage section, NBTTagCompound sectionTag) {
         writeNbt(getArray((PalettizedSection) section), sectionTag);
@@ -148,7 +148,7 @@ public enum EndlessIdsFormat {
         PalettizedFormat.copySection(from, to);
     }
 
-    void writeNbt(PalettizedArray array, NBTTagCompound sectionTag) {
+    void writeNbt(PalettizedArray<?> array, NBTTagCompound sectionTag) {
         int[] values = VALUES.get();
         array.copyValues(values);
         int layers = countLayers(values);
@@ -159,7 +159,7 @@ public enum EndlessIdsFormat {
         }
     }
 
-    PalettizedArray readNbt(NBTTagCompound sectionTag) {
+    PalettizedArray<?> readNbt(NBTTagCompound sectionTag) {
         int[] values = VALUES.get();
         readValues(sectionTag, values);
         return PalettizedArray.copyOf(values, null);
@@ -193,7 +193,7 @@ public enum EndlessIdsFormat {
     }
 
     /** Writes the layers that the values need, and returns the packet flag of the layers. */
-    int writePacket(PalettizedArray array, ByteBuffer buffer) {
+    int writePacket(PalettizedArray<?> array, ByteBuffer buffer) {
         int[] values = VALUES.get();
         array.copyValues(values);
         byte[] layerBytes = LAYER_BYTES.get();
@@ -205,7 +205,7 @@ public enum EndlessIdsFormat {
         return oneLayerFlag + layers - 1;
     }
 
-    PalettizedArray readPacket(ByteBuffer buffer, int flag) {
+    PalettizedArray<?> readPacket(ByteBuffer buffer, int flag) {
         int[] values = VALUES.get();
         Arrays.fill(values, 0);
         byte[] layerBytes = LAYER_BYTES.get();
@@ -218,7 +218,7 @@ public enum EndlessIdsFormat {
     }
 
     /** Returns the packet flag of the layers that the entries of {@code states} need. */
-    public int computeFlag(PalettizedArray states) {
+    public int computeFlag(PalettizedArray<?> states) {
         int[] values = VALUES.get();
         copyStateValues(states, values);
         return oneLayerFlag + countLayers(values) - 1;
@@ -226,7 +226,7 @@ public enum EndlessIdsFormat {
 
     /** Returns layer {@code layer} of the entries of {@code states}, or null when no entry reaches the layer. */
     @Nullable
-    public byte[] copyLayer(PalettizedArray states, int layer) {
+    public byte[] copyLayer(PalettizedArray<?> states, int layer) {
         int[] values = VALUES.get();
         copyStateValues(states, values);
         if (layer >= countLayers(values)) {
