@@ -42,30 +42,21 @@ class EndlessIdsFormatTest {
             Arguments.of(EndlessIdsFormat.METADATA, 0xFFFF));
     }
 
-    @ParameterizedTest
-    @MethodSource("maxValues")
-    void nbtReadsBackTheValuesWritten(EndlessIdsFormat format, int maxValue) {
-        int[] values = generateValues(format, maxValue);
-        NBTTagCompound sectionTag = new NBTTagCompound();
-
-        format.writeNbt(PalettizedArray.copyOf(values, null), sectionTag);
-
-        assertArrayEquals(values, readValues(format.readNbt(sectionTag), PalettizedSection.SIZE));
+    /** Returns each maximum value in each {@link Form}. */
+    static Stream<Arguments> roundTripCases() {
+        return maxValues().flatMap(
+            maxValue -> Stream.of(Form.values())
+                .map(form -> Arguments.of(maxValue.get()[0], maxValue.get()[1], form)));
     }
 
     @ParameterizedTest
-    @MethodSource("maxValues")
-    void packetReadsBackTheValuesWritten(EndlessIdsFormat format, int maxValue) {
-        final int BUFFER_BYTES = 4 * PalettizedSection.SIZE;
+    @MethodSource("roundTripCases")
+    void readBackHasTheValuesWritten(EndlessIdsFormat format, int maxValue, Form form) {
         int[] values = generateValues(format, maxValue);
-        ByteBuffer buffer = ByteBuffer.allocate(BUFFER_BYTES);
 
-        int flag = format.writePacket(PalettizedArray.copyOf(values, null), buffer);
-        int written = buffer.position();
-        buffer.flip();
+        PalettizedArray<?> read = form.writeAndRead(format, PalettizedArray.copyOf(values, null));
 
-        assertArrayEquals(values, readValues(format.readPacket(buffer, flag), PalettizedSection.SIZE));
-        assertEquals(written, buffer.position());
+        assertArrayEquals(values, readValues(read, PalettizedSection.SIZE));
     }
 
     /** Reads one block in the layout of EndlessIDs, with a block ID of 0x123456 and metadata 0x789A at index 1. */
@@ -118,5 +109,36 @@ class EndlessIdsFormatTest {
         }
         values[random.nextInt(values.length)] = maxValue;
         return values;
+    }
+
+    /** The forms that {@link EndlessIdsFormat} writes: section NBT and a packet. */
+    enum Form {
+
+        NBT {
+
+            @Override
+            PalettizedArray<?> writeAndRead(EndlessIdsFormat format, PalettizedArray<?> array) {
+                NBTTagCompound sectionTag = new NBTTagCompound();
+                format.writeNbt(array, sectionTag);
+                return format.readNbt(sectionTag);
+            }
+        },
+        PACKET {
+
+            /** Returns the array read back from a packet, and checks that the read ends where the write ended. */
+            @Override
+            PalettizedArray<?> writeAndRead(EndlessIdsFormat format, PalettizedArray<?> array) {
+                final int BUFFER_BYTES = 4 * PalettizedSection.SIZE;
+                ByteBuffer buffer = ByteBuffer.allocate(BUFFER_BYTES);
+                int flag = format.writePacket(array, buffer);
+                int written = buffer.position();
+                buffer.flip();
+                PalettizedArray<?> read = format.readPacket(buffer, flag);
+                assertEquals(written, buffer.position());
+                return read;
+            }
+        };
+
+        abstract PalettizedArray<?> writeAndRead(EndlessIdsFormat format, PalettizedArray<?> array);
     }
 }

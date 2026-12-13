@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.stream.Stream;
 
@@ -16,6 +17,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArrayCodec;
+import com.gtnewhorizons.palettized.api.PalettizedSections;
 
 /**
  * Checks that {@link PalettizedFormat} and {@link StateCodec} as the value codec read back the block ID and
@@ -52,12 +54,12 @@ class PalettizedFormatTest {
 
     /**
      * Converting a section tag replaces EndlessIDs' block tags with a palette of the same pairs, and
-     * {@link PalettizedFormat#readBlockIds} and {@link PalettizedFormat#readMetadata} read back the pairs. The section
-     * has more than 256 pairs, so the palette takes 16-bit indices. {@link #readBackHasTheBlocksWritten} covers the
-     * other widths.
+     * {@link PalettizedSections#readBlockIds} and {@link PalettizedSections#readMetadata} read back the pairs. The
+     * section has more than 256 pairs, so the palette takes 16-bit indices. {@link #readBackHasTheBlocksWritten} covers
+     * the other widths.
      */
     @Test
-    void conversionKeepsTheBlocksAndTheOtherTags() {
+    void conversionKeepsTheBlocksAndTheOtherTags() throws IOException {
         final int SECTION_Y = 3;
         final int DISTINCT_VALUES = 1000;
         int[] blockIds = TestSections.generateValues(SEED, DISTINCT_VALUES, TestSections.MAX_BLOCK_ID);
@@ -73,8 +75,8 @@ class PalettizedFormatTest {
             .readInts(sectionTag.getIntArray(PalettizedFormat.TAG), PalettizedSection.SIZE, readStates, null);
         assertArrayEquals(blockIds, TestSections.decodeBlockIds(readStates, read));
         assertArrayEquals(metadata, TestSections.decodeMetadata(readStates, read));
-        assertArrayEquals(blockIds, PalettizedFormat.readBlockIds(sectionTag));
-        assertArrayEquals(metadata, PalettizedFormat.readMetadata(sectionTag));
+        assertArrayEquals(blockIds, PalettizedSections.readBlockIds(sectionTag));
+        assertArrayEquals(metadata, PalettizedSections.readMetadata(sectionTag));
         int[] air = new int[PalettizedSection.SIZE];
         assertArrayEquals(air, TestSections.readEndlessIdsValues(EndlessIdsFormat.BLOCK_IDS, sectionTag));
         assertArrayEquals(air, TestSections.readEndlessIdsValues(EndlessIdsFormat.METADATA, sectionTag));

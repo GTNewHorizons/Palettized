@@ -13,6 +13,11 @@ import net.minecraft.block.Block;
  * stays until the game closes. {@link #AIR} has the state ID 0.
  *
  * <p>
+ * State IDs count up from 0 in creation order, so the ID of a state differs between game sessions, and between the
+ * client and the server. Saves and packets write each state's block ID and metadata through
+ * {@link com.gtnewhorizons.palettized.section.StateCodec}.
+ *
+ * <p>
  * Any thread may call these methods. Chunks load on Forge's chunk I/O thread, the server thread and the client thread.
  */
 public final class BlockStates {
