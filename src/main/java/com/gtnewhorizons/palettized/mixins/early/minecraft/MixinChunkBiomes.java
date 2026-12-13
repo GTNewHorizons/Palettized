@@ -17,7 +17,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import com.falsepattern.endlessids.constants.ExtendedConstants;
 import com.falsepattern.endlessids.mixin.helpers.ChunkBiomeHook;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
-import com.gtnewhorizons.palettized.biome.BiomeLayout;
 import com.gtnewhorizons.palettized.biome.ColumnBiomes;
 import com.gtnewhorizons.palettized.biome.PalettizedColumn;
 
@@ -52,7 +51,7 @@ public abstract class MixinChunkBiomes implements PalettizedColumn, ChunkBiomeHo
 
     @Inject(method = "<init>(Lnet/minecraft/world/World;II)V", at = @At("RETURN"))
     private void palettized$replaceBiomeArray(CallbackInfo ci) {
-        palettized$biomes = BiomeLayout.COLUMN.getUnset();
+        palettized$biomes = ColumnBiomes.getUnset();
         eid$blockBiomeShortArray = null;
     }
 
@@ -72,7 +71,7 @@ public abstract class MixinChunkBiomes implements PalettizedColumn, ChunkBiomeHo
     public void palettized$narrowBiomes() {
         short[] biomeArray = palettized$biomeArray;
         palettized$setBiomes(
-            biomeArray != null ? ColumnBiomes.copyOf(biomeArray) : BiomeLayout.COLUMN.narrow(palettized$biomes));
+            biomeArray != null ? ColumnBiomes.copyOf(biomeArray) : ColumnBiomes.narrow(palettized$biomes));
     }
 
     @Override
@@ -98,7 +97,7 @@ public abstract class MixinChunkBiomes implements PalettizedColumn, ChunkBiomeHo
     public BiomeGenBase getBiomeGenForWorldCoords(int x, int z, WorldChunkManager manager) {
         int index = z << 4 | x;
         int biomeId = palettized$getBiomeId(index);
-        if (biomeId == BiomeLayout.UNSET) {
+        if (biomeId == ColumnBiomes.UNSET) {
             // the client doesn't receive the world seed, so its world generator would compute other biomes
             if (worldObj.isRemote) {
                 return BiomeGenBase.ocean;

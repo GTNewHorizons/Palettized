@@ -18,15 +18,14 @@ import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import com.falsepattern.chunk.api.DataManager;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizons.palettized.Palettized;
-import com.gtnewhorizons.palettized.biome.BiomeLayout;
 import com.gtnewhorizons.palettized.biome.ColumnBiomes;
 import com.gtnewhorizons.palettized.biome.PalettizedColumn;
 import com.gtnewhorizons.palettized.state.BlockStates;
 
 /**
  * Saves and sends section palettes ({@link PalettizedFormat}), section light ({@link SectionLight}) and column
- * biomes ({@link BiomeLayout}) in place of the managers of EndlessIDs and vanilla light. Section 3D biomes are saved,
- * and not sent. Sections saved by EndlessIDs load through {@link EndlessIdsFormat}.
+ * biomes ({@link ColumnBiomes}) in place of the managers of EndlessIDs and vanilla light. Sections saved by EndlessIDs
+ * load through {@link EndlessIdsFormat}.
  */
 public final class PalettizedBlockManager implements DataManager.SubChunkDataManager, DataManager.ChunkDataManager,
     DataManager.PacketDataManager, DataManager.CubicPacketDataManager, DataManager.BlockPacketDataManager {
@@ -118,7 +117,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
     public void writeChunkToNBT(Chunk chunk, NBTTagCompound levelTag) {
         PalettizedColumn column = (PalettizedColumn) chunk;
         column.palettized$narrowBiomes();
-        BiomeLayout.COLUMN.writeNbt(column.palettized$getBiomes(), levelTag);
+        ColumnBiomes.writeNbt(column.palettized$getBiomes(), levelTag);
     }
 
     /** A damaged tag leaves the biomes unset. */
@@ -129,14 +128,14 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
             column.palettized$setBiomes(ColumnBiomes.readNbt(levelTag));
         } catch (IllegalArgumentException exception) {
             Palettized.LOG.error("biomes.damaged chunkX={} chunkZ={}", chunk.xPosition, chunk.zPosition, exception);
-            column.palettized$setBiomes(BiomeLayout.COLUMN.getUnset());
+            column.palettized$setBiomes(ColumnBiomes.getUnset());
         }
     }
 
     @Override
     public void cloneChunk(Chunk from, Chunk to) {
         PalettizedArray<?> biomes = ((PalettizedColumn) from).palettized$getBiomes();
-        ((PalettizedColumn) to).palettized$setBiomes(BiomeLayout.COLUMN.copy(biomes));
+        ((PalettizedColumn) to).palettized$setBiomes(ColumnBiomes.copy(biomes));
     }
 
     @Override
@@ -151,7 +150,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
         PalettizedFormat.writeChunkPacket(chunk, subChunkMask, buffer);
         SectionLight.writeChunkPacket(chunk, subChunkMask, buffer);
         if (forceUpdate) {
-            BiomeLayout.COLUMN.writePacket(((PalettizedColumn) chunk).palettized$getBiomes(), buffer);
+            ColumnBiomes.writePacket(((PalettizedColumn) chunk).palettized$getBiomes(), buffer);
         }
     }
 
@@ -160,7 +159,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
         PalettizedFormat.readChunkPacket(chunk, subChunkMask, buffer);
         SectionLight.readChunkPacket(chunk, subChunkMask, buffer);
         if (forceUpdate) {
-            ((PalettizedColumn) chunk).palettized$setBiomes(BiomeLayout.COLUMN.readPacket(buffer));
+            ((PalettizedColumn) chunk).palettized$setBiomes(ColumnBiomes.readPacket(buffer));
         }
     }
 
