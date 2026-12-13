@@ -57,13 +57,16 @@ public class Palettized {
         DataRegistry.registerDataManager(new PalettizedBlockManager());
     }
 
-    // ChunkAPI accepts `disableDataManager()` only in postInit. A world saved by EndlessIDs lists the three managers,
+    // ChunkAPI accepts `disableDataManager()` only in postInit. A world saved without Palettized lists these managers,
     // so ChunkAPI shows its warning and backs the world up on the first load with Palettized
     @Mod.EventHandler
     public void postInit(FMLPostInitializationEvent event) {
         final String ENDLESS_IDS = "endlessids";
+        final String MINECRAFT = "minecraft";
         DataRegistry.disableDataManager(ENDLESS_IDS, "blockid");
         DataRegistry.disableDataManager(ENDLESS_IDS, "metadata");
         DataRegistry.disableDataManager(ENDLESS_IDS, "biome");
+        DataRegistry.disableDataManager(MINECRAFT, "blocklight");
+        DataRegistry.disableDataManager(MINECRAFT, "skylight");
     }
 }

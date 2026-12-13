@@ -38,4 +38,17 @@ public interface PalettizedSection {
 
     /** Narrows the 3D biomes, and drops them when every entry reads its column. */
     void palettized$narrowBiomes();
+
+    /** Drops the array of each light layer whose entries all have one value. */
+    void palettized$narrowLight();
+
+    /**
+     * Returns the layer's {@link SectionLight#BYTES} bytes, which callers don't write into, or {@code null} for the sky
+     * layer of a world without sky.
+     */
+    @Nullable
+    byte[] palettized$getLightBytes(LightLayer layer);
+
+    /** Takes {@code lightBytes} as the layer's storage, or as one value when its entries all have one value. */
+    void palettized$setLightBytes(LightLayer layer, byte[] lightBytes);
 }

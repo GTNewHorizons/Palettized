@@ -20,7 +20,9 @@ import com.falsepattern.endlessids.mixin.helpers.SubChunkBlockHook;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizons.palettized.biome.BiomeLayout;
 import com.gtnewhorizons.palettized.section.EndlessIdsFormat;
+import com.gtnewhorizons.palettized.section.LightLayer;
 import com.gtnewhorizons.palettized.section.PalettizedSection;
+import com.gtnewhorizons.palettized.section.SectionLight;
 import com.gtnewhorizons.palettized.state.BlockState;
 import com.gtnewhorizons.palettized.state.BlockStates;
 
@@ -49,6 +51,10 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     private byte[] blockLSBArray;
     @Shadow
     private NibbleArray blockMetadataArray;
+    @Shadow
+    private NibbleArray blocklightArray;
+    @Shadow
+    private NibbleArray skylightArray;
 
     // PalettizedArray fills the words of a new array after the array's final fields freeze. The volatile store
     // publishes the words to other threads
@@ -59,12 +65,26 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     // true after a change to detect which chunks to try narrowing
     @Unique
     private boolean palettized$changed;
+    // each light layer is an array, or one value while the array is null. A reader reads the array first, and a
+    // narrowing stores the value before it drops the array
+    @Unique
+    private volatile NibbleArray palettized$blockLightArray;
+    @Unique
+    private volatile int palettized$blockLight;
+    @Unique
+    private volatile NibbleArray palettized$skyLightArray;
+    @Unique
+    private volatile int palettized$skyLight;
 
     @Inject(method = "<init>(IZ)V", at = @At("RETURN"))
     private void palettized$replaceArrays(CallbackInfo ci) {
         palettized$states = palettized$AIR;
         blockLSBArray = null;
         blockMetadataArray = null;
+        // vanilla's new arrays are all 0, and a section of a world without sky has no sky array
+        palettized$skyLight = skylightArray != null ? 0 : SectionLight.NO_SKY;
+        blocklightArray = null;
+        skylightArray = null;
     }
 
     @Override
@@ -91,6 +111,172 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         }
         PalettizedArray<?> narrowed = BiomeLayout.SECTION.narrow(biomes);
         palettized$biomes = narrowed != BiomeLayout.SECTION.getUnset() ? narrowed : null;
+    }
+
+    @Override
+    public void palettized$narrowLight() {
+        NibbleArray blockLightArray = palettized$blockLightArray;
+        int blockLight = blockLightArray != null ? SectionLight.findSingleValue(blockLightArray.data) : -1;
+        if (blockLight >= 0) {
+            palettized$blockLight = blockLight;
+            palettized$blockLightArray = null;
+        }
+        NibbleArray skyLightArray = palettized$skyLightArray;
+        int skyLight = skyLightArray != null ? SectionLight.findSingleValue(skyLightArray.data) : -1;
+        if (skyLight >= 0) {
+            palettized$skyLight = skyLight;
+            palettized$skyLightArray = null;
+        }
+    }
+
+    @Nullable
+    @Override
+    public byte[] palettized$getLightBytes(LightLayer layer) {
+        if (layer == LightLayer.BLOCK) {
+            NibbleArray array = palettized$blockLightArray;
+            return array != null ? array.data : SectionLight.getFilledBytes(palettized$blockLight);
+        }
+        NibbleArray array = palettized$skyLightArray;
+        if (array != null) {
+            return array.data;
+        }
+        return palettized$skyLight != SectionLight.NO_SKY ? SectionLight.getFilledBytes(palettized$skyLight) : null;
+    }
+
+    @Override
+    public void palettized$setLightBytes(LightLayer layer, byte[] lightBytes) {
+        int value = SectionLight.findSingleValue(lightBytes);
+        NibbleArray array = value < 0 ? new NibbleArray(lightBytes, 4) : null;
+        if (layer == LightLayer.BLOCK) {
+            if (value >= 0) {
+                palettized$blockLight = value;
+            }
+            palettized$blockLightArray = array;
+        } else {
+            if (value >= 0) {
+                palettized$skyLight = value;
+            }
+            palettized$skyLightArray = array;
+        }
+    }
+
+    /**
+     * @author Palettized
+     * @reason A light layer of one value doesn't have an array
+     */
+    @Overwrite
+    public int getExtBlocklightValue(int x, int y, int z) {
+        NibbleArray array = palettized$blockLightArray;
+        return array != null ? array.get(x, y, z) : palettized$blockLight;
+    }
+
+    /**
+     * @author Palettized
+     * @reason A light layer of one value doesn't have an array
+     */
+    @Overwrite
+    public void setExtBlocklightValue(int x, int y, int z, int value) {
+        NibbleArray array = palettized$blockLightArray;
+        if (array == null) {
+            if (value == palettized$blockLight) {
+                return;
+            }
+            array = getBlocklightArray();
+        }
+        array.set(x, y, z, value);
+    }
+
+    /**
+     * @author Palettized
+     * @reason A light layer of one value doesn't have an array. Mods write into the array, so the array stays the
+     *         layer's storage until a narrowing
+     */
+    @Overwrite
+    public NibbleArray getBlocklightArray() {
+        NibbleArray array = palettized$blockLightArray;
+        if (array == null) {
+            array = SectionLight.expand(palettized$blockLight);
+            palettized$blockLightArray = array;
+        }
+        return array;
+    }
+
+    /**
+     * @author Palettized
+     * @reason A light layer of one value doesn't have an array
+     */
+    @Overwrite
+    public void setBlocklightArray(NibbleArray array) {
+        palettized$blockLightArray = array;
+    }
+
+    /**
+     * @author Palettized
+     * @reason A light layer of one value doesn't have an array
+     */
+    @Overwrite
+    public int getExtSkylightValue(int x, int y, int z) {
+        NibbleArray array = palettized$skyLightArray;
+        if (array != null) {
+            return array.get(x, y, z);
+        }
+        return palettized$skyLight != SectionLight.NO_SKY ? palettized$skyLight : 0;
+    }
+
+    /**
+     * @author Palettized
+     * @reason A light layer of one value doesn't have an array
+     */
+    @Overwrite
+    public void setExtSkylightValue(int x, int y, int z, int value) {
+        NibbleArray array = palettized$skyLightArray;
+        if (array == null) {
+            if (value == palettized$skyLight || palettized$skyLight == SectionLight.NO_SKY) {
+                return;
+            }
+            array = getSkylightArray();
+        }
+        array.set(x, y, z, value);
+    }
+
+    /**
+     * @author Palettized
+     * @reason A light layer of one value doesn't have an array
+     */
+    @Overwrite
+    public NibbleArray getSkylightArray() {
+        NibbleArray array = palettized$skyLightArray;
+        if (array == null && palettized$skyLight != SectionLight.NO_SKY) {
+            array = SectionLight.expand(palettized$skyLight);
+            palettized$skyLightArray = array;
+        }
+        return array;
+    }
+
+    /**
+     * @author Palettized
+     * @reason A light layer of one value doesn't have an array. A null array marks a section of a world without sky
+     */
+    @Overwrite
+    public void setSkylightArray(NibbleArray array) {
+        if (array == null) {
+            palettized$skyLight = SectionLight.NO_SKY;
+        }
+        palettized$skyLightArray = array;
+    }
+
+    /**
+     * @author Palettized
+     * @reason A light layer of one value doesn't have an array. ArchaicFix's Phosphor rule stays. A section of only
+     *         air isn't empty unless its light is full sky light and no block light, so packets send it
+     */
+    @Overwrite
+    public boolean isEmpty() {
+        final int FULL_SKY_LIGHT = 15;
+        boolean darkBlockLight = palettized$blockLightArray == null && palettized$blockLight == 0;
+        boolean fullSkyLight = palettized$skyLightArray == null
+            && (palettized$skyLight == FULL_SKY_LIGHT || palettized$skyLight == SectionLight.NO_SKY);
+        return blockRefCount == 0 && darkBlockLight && fullSkyLight;
     }
 
     @Override
