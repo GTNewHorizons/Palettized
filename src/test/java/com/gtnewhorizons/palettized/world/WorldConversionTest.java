@@ -2,6 +2,7 @@ package com.gtnewhorizons.palettized.world;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -116,11 +117,13 @@ class WorldConversionTest {
 
     /**
      * Hodgepodge saves a chunk of more than 255 sectors with the count 255 in its location. Such a chunk keeps its
-     * whole record, and the other chunks of its region file convert.
+     * whole record, also as a last record that fills its last sector, and the other chunks convert.
      */
     @Test
     void oversizedChunkKeepsItsWholeRecord(@TempDir Path saveDirectory) throws IOException {
-        final int[] OVERSIZED = { 5, 9 };
+        // the last chunk of the region, so the chunk's record is the last record of the copy. The oversized chunk
+        // replaces the chunk that `writeChunks()` saved there, and three chunks are left to convert
+        final int[] OVERSIZED = { 31, 31 };
         Path regionFile = saveDirectory.resolve("region/r.0.0.mca");
         writeChunks(regionFile, 0);
         byte[] oversizedRecord = appendOversizedChunk(regionFile, OVERSIZED);
@@ -129,8 +132,11 @@ class WorldConversionTest {
 
         assertEquals(0, conversion.failedFiles());
         assertEquals(0, conversion.unreadableChunks());
-        assertEquals(CHUNK_POSITIONS.length, conversion.rewrittenChunks());
+        assertEquals(CHUNK_POSITIONS.length - 1, conversion.rewrittenChunks());
         assertArrayEquals(oversizedRecord, readRecord(regionFile, OVERSIZED));
+        // Hodgepodge's `RegionFile` reads (length + 4) / 4096 + 1 sectors for a location with the count 255
+        long start = findRecordStart(ByteBuffer.wrap(Files.readAllBytes(regionFile)), OVERSIZED);
+        assertTrue(start + (oversizedRecord.length / SECTOR_BYTES + 1L) * SECTOR_BYTES <= Files.size(regionFile));
     }
 
     /** A location without sectors counts as an unreadable chunk, and the other chunks of its region file convert. */
@@ -257,13 +263,15 @@ class WorldConversionTest {
     }
 
     /**
-     * Appends a chunk without sections whose record takes more than 255 sectors, and points the chunk's location at
-     * the record with the count 255. Returns the record. The filler bytes are random, so zlib can't shrink them.
+     * Appends a chunk without sections whose record takes more than 255 sectors and fills its last sector, and points
+     * the chunk's location at the record with the count 255. Returns the record. The filler bytes are random, so zlib
+     * can't shrink them.
      */
     private static byte[] appendOversizedChunk(Path regionFile, int[] position) throws IOException {
         final int FILLER_BYTES = 256 * SECTOR_BYTES;
         final int OVERSIZED_COUNT = 255;
         final byte ZLIB = 2;
+        final int RECORD_HEADER_BYTES = Integer.BYTES + 1;
         byte[] filler = new byte[FILLER_BYTES];
         new Random(SEED).nextBytes(filler);
         NBTTagCompound level = new NBTTagCompound();
@@ -276,7 +284,10 @@ class WorldConversionTest {
         try (DataOutputStream out = new DataOutputStream(new DeflaterOutputStream(compressed))) {
             CompressedStreamTools.write(chunkTag, out);
         }
-        byte[] data = compressed.toByteArray();
+        // zlib ignores bytes after the end of the stream, so zeros pad the record to a whole number of sectors
+        int recordBytes = RECORD_HEADER_BYTES + compressed.size();
+        int paddedBytes = (recordBytes + SECTOR_BYTES - 1) / SECTOR_BYTES * SECTOR_BYTES;
+        byte[] data = Arrays.copyOf(compressed.toByteArray(), paddedBytes - RECORD_HEADER_BYTES);
         byte[] record = ByteBuffer.allocate(Integer.BYTES + 1 + data.length)
             .putInt(data.length + 1)
             .put(ZLIB)

@@ -33,6 +33,10 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
 
     private static final int SECTIONS = 16;
 
+    // ChunkAPI warns and backs the world up when the version changes, so the version is the save layout and changes
+    // only with the format
+    private static final int SAVE_VERSION = 1;
+
     @Override
     public String domain() {
         return Palettized.MODID;
@@ -43,11 +47,9 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
         return "blocks";
     }
 
-    // ChunkAPI warns and backs the world up when the version changes, so the version is the save layout and changes
-    // only with the format
     @Override
     public String version() {
-        return Integer.toString(PalettizedFormat.LAYOUT_VERSION);
+        return Integer.toString(SAVE_VERSION);
     }
 
     @Nullable

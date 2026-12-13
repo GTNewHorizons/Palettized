@@ -21,9 +21,6 @@ import com.gtnewhorizons.palettized.state.BlockStates;
 public final class PalettizedFormat {
 
     public static final String TAG = "Palettized";
-    // a change to the layout of `PalettizedArrayCodec` or to the palette values of `StateCodec` changes this version
-    public static final int LAYOUT_VERSION = 3;
-
     // a palette value takes a 4-byte block ID VarInt, a 3-byte metadata VarInt, and a 1-byte stored property count
     public static final int MAX_SECTION_PACKET_BYTES = PalettizedArrayCodec
         .countMaxPacketBytes(PalettizedSection.SIZE, 4 + 3 + 1);

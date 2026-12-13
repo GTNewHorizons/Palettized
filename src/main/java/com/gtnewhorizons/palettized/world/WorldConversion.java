@@ -281,6 +281,11 @@ public final class WorldConversion {
                     byte[] record = convertRecord(sectors, chunk);
                     convertedChunks += converted[chunk] ? 1 : 0;
                     int recordSectors = (record.length + SECTOR_BYTES - 1) / SECTOR_BYTES;
+                    // for a location with the count 255, Hodgepodge's `RegionFile` reads (length + 4) / 4096 + 1
+                    // sectors, one more than a record that fills its last sector takes
+                    if (recordSectors >= MAX_RECORD_SECTORS) {
+                        recordSectors = record.length / SECTOR_BYTES + 1;
+                    }
                     packed.write(ByteBuffer.wrap(record), (long) nextSector * SECTOR_BYTES);
                     packedLocations[chunk] = nextSector << SECTOR_COUNT_BITS
                         | Math.min(recordSectors, MAX_RECORD_SECTORS);
