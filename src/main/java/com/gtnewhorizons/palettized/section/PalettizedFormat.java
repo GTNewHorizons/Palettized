@@ -9,6 +9,7 @@ import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArrayCodec;
 import com.gtnewhorizons.palettized.Palettized;
+import com.gtnewhorizons.palettized.biome.BiomeLayout;
 import com.gtnewhorizons.palettized.state.BlockState;
 import com.gtnewhorizons.palettized.state.BlockStates;
 
@@ -39,6 +40,11 @@ public final class PalettizedFormat {
         sectionTag.setIntArray(
             TAG,
             PalettizedArrayCodec.writeInts(palettized.palettized$getStates(), RuntimeStates.INSTANCE));
+        palettized.palettized$narrowBiomes();
+        PalettizedArray<?> biomes = palettized.palettized$getBiomes();
+        if (biomes != null) {
+            BiomeLayout.SECTION.writeNbt(biomes, sectionTag);
+        }
     }
 
     /** Reads the palette of a section. A damaged tag leaves the section's blocks as air, and logs the section. */
@@ -50,6 +56,9 @@ public final class PalettizedFormat {
                 RuntimeStates.INSTANCE,
                 BlockStates::getStateById);
             ((PalettizedSection) section).palettized$setStates(states);
+            if (BiomeLayout.SECTION.hasNbt(sectionTag)) {
+                ((PalettizedSection) section).palettized$setBiomes(BiomeLayout.SECTION.readNbt(sectionTag));
+            }
         } catch (IllegalArgumentException exception) {
             Palettized.LOG.error(
                 "section.damaged chunkX={} chunkZ={} sectionY={}",
@@ -109,6 +118,8 @@ public final class PalettizedFormat {
         PalettizedArray<BlockState> states = ((PalettizedSection) from).palettized$getStates()
             .copy();
         ((PalettizedSection) to).palettized$setStates(states);
+        PalettizedArray<?> biomes = ((PalettizedSection) from).palettized$getBiomes();
+        ((PalettizedSection) to).palettized$setBiomes(biomes != null ? BiomeLayout.SECTION.copy(biomes) : null);
     }
 
     public static void writeChunkPacket(Chunk chunk, int sectionMask, ByteBuffer buffer) {

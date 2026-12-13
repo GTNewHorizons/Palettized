@@ -16,15 +16,20 @@ import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
 import com.falsepattern.chunk.api.DataManager;
+import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizons.palettized.Palettized;
+import com.gtnewhorizons.palettized.biome.BiomeLayout;
+import com.gtnewhorizons.palettized.biome.ColumnBiomes;
+import com.gtnewhorizons.palettized.biome.PalettizedColumn;
 import com.gtnewhorizons.palettized.state.BlockStates;
 
 /**
- * Saves and sends the state palettes of sections in {@link PalettizedFormat}, in place of EndlessIDs' block ID and
- * metadata managers. A section saved in EndlessIDs' format loads through {@link EndlessIdsFormat}.
+ * Saves and sends section palettes ({@link PalettizedFormat}) and column biomes ({@link BiomeLayout}) in place of
+ * EndlessIDs' managers. Section 3D biomes are saved, and not sent. Sections saved by EndlessIDs load through
+ * {@link EndlessIdsFormat}.
  */
-public final class PalettizedBlockManager implements DataManager.SubChunkDataManager, DataManager.PacketDataManager,
-    DataManager.CubicPacketDataManager, DataManager.BlockPacketDataManager {
+public final class PalettizedBlockManager implements DataManager.SubChunkDataManager, DataManager.ChunkDataManager,
+    DataManager.PacketDataManager, DataManager.CubicPacketDataManager, DataManager.BlockPacketDataManager {
 
     private static final int SECTIONS = 16;
 
@@ -98,19 +103,57 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
         PalettizedFormat.copySection(from, to);
     }
 
+    // old saves have EndlessIDs' or vanilla's biome tag in the chunk tag
     @Override
-    public int maxPacketSize() {
-        return SECTIONS * PalettizedFormat.MAX_SECTION_PACKET_BYTES;
+    public boolean chunkPrivilegedAccess() {
+        return true;
     }
 
     @Override
+    public void writeChunkToNBT(Chunk chunk, NBTTagCompound levelTag) {
+        PalettizedColumn column = (PalettizedColumn) chunk;
+        column.palettized$narrowBiomes();
+        BiomeLayout.COLUMN.writeNbt(column.palettized$getBiomes(), levelTag);
+    }
+
+    /** A damaged tag leaves the biomes unset. */
+    @Override
+    public void readChunkFromNBT(Chunk chunk, NBTTagCompound levelTag) {
+        PalettizedColumn column = (PalettizedColumn) chunk;
+        try {
+            column.palettized$setBiomes(ColumnBiomes.readNbt(levelTag));
+        } catch (IllegalArgumentException exception) {
+            Palettized.LOG.error("biomes.damaged chunkX={} chunkZ={}", chunk.xPosition, chunk.zPosition, exception);
+            column.palettized$setBiomes(BiomeLayout.COLUMN.getUnset());
+        }
+    }
+
+    @Override
+    public void cloneChunk(Chunk from, Chunk to) {
+        PalettizedArray<?> biomes = ((PalettizedColumn) from).palettized$getBiomes();
+        ((PalettizedColumn) to).palettized$setBiomes(BiomeLayout.COLUMN.copy(biomes));
+    }
+
+    @Override
+    public int maxPacketSize() {
+        return SECTIONS * PalettizedFormat.MAX_SECTION_PACKET_BYTES + ColumnBiomes.MAX_PACKET_BYTES;
+    }
+
+    // biomes go only in the first packet of a chunk
+    @Override
     public void writeToBuffer(Chunk chunk, int subChunkMask, boolean forceUpdate, ByteBuffer buffer) {
         PalettizedFormat.writeChunkPacket(chunk, subChunkMask, buffer);
+        if (forceUpdate) {
+            BiomeLayout.COLUMN.writePacket(((PalettizedColumn) chunk).palettized$getBiomes(), buffer);
+        }
     }
 
     @Override
     public void readFromBuffer(Chunk chunk, int subChunkMask, boolean forceUpdate, ByteBuffer buffer) {
         PalettizedFormat.readChunkPacket(chunk, subChunkMask, buffer);
+        if (forceUpdate) {
+            ((PalettizedColumn) chunk).palettized$setBiomes(BiomeLayout.COLUMN.readPacket(buffer));
+        }
     }
 
     @Override

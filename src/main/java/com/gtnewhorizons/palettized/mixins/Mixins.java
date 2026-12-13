@@ -2,6 +2,7 @@ package com.gtnewhorizons.palettized.mixins;
 
 import javax.annotation.Nonnull;
 
+import com.falsepattern.endlessids.config.GeneralConfig;
 import com.gtnewhorizon.gtnhmixins.builders.IMixins;
 import com.gtnewhorizon.gtnhmixins.builders.MixinBuilder;
 
@@ -12,6 +13,12 @@ public enum Mixins implements IMixins {
     SECTION_STORAGE(new MixinBuilder("Blocks and metadata of chunk sections in a palette of states")
             .addCommonMixins("minecraft.MixinBlock", "minecraft.MixinChunk", "minecraft.MixinExtendedBlockStorage")
             .setApplyIf(() -> true)
+            .setPhase(Phase.EARLY)),
+    // the mixin shadows a field that EndlessIDs adds only with `extendBiome`. Skipping the mixin lets preInit report
+    // the setting
+    COLUMN_BIOMES(new MixinBuilder("Biomes of chunk columns in a palette")
+            .addCommonMixins("minecraft.MixinChunkBiomes")
+            .setApplyIf(() -> GeneralConfig.extendBiome)
             .setPhase(Phase.EARLY)),
     SECTION_DATA(new MixinBuilder("EndlessIDs' block managers read and write the palettes for direct callers")
             .addCommonMixins("endlessids.MixinBlockIDManager", "endlessids.MixinBlockMetaManager")

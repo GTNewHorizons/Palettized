@@ -1,5 +1,7 @@
 package com.gtnewhorizons.palettized.mixins.early.minecraft;
 
+import javax.annotation.Nullable;
+
 import net.minecraft.block.Block;
 import net.minecraft.init.Blocks;
 import net.minecraft.world.chunk.NibbleArray;
@@ -16,6 +18,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import com.falsepattern.endlessids.Hooks;
 import com.falsepattern.endlessids.mixin.helpers.SubChunkBlockHook;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
+import com.gtnewhorizons.palettized.biome.BiomeLayout;
 import com.gtnewhorizons.palettized.section.EndlessIdsFormat;
 import com.gtnewhorizons.palettized.section.PalettizedSection;
 import com.gtnewhorizons.palettized.state.BlockState;
@@ -51,6 +54,8 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     // publishes the words to other threads
     @Unique
     private volatile PalettizedArray<BlockState> palettized$states;
+    @Unique
+    private volatile PalettizedArray<?> palettized$biomes;
     // true after a change to detect which chunks to try narrowing
     @Unique
     private boolean palettized$changed;
@@ -65,6 +70,27 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     @Override
     public PalettizedArray<BlockState> palettized$getStates() {
         return palettized$states;
+    }
+
+    @Nullable
+    @Override
+    public PalettizedArray<?> palettized$getBiomes() {
+        return palettized$biomes;
+    }
+
+    @Override
+    public void palettized$setBiomes(@Nullable PalettizedArray<?> biomes) {
+        palettized$biomes = biomes;
+    }
+
+    @Override
+    public void palettized$narrowBiomes() {
+        PalettizedArray<?> biomes = palettized$biomes;
+        if (biomes == null) {
+            return;
+        }
+        PalettizedArray<?> narrowed = BiomeLayout.SECTION.narrow(biomes);
+        palettized$biomes = narrowed != BiomeLayout.SECTION.getUnset() ? narrowed : null;
     }
 
     @Override

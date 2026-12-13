@@ -1,5 +1,7 @@
 package com.gtnewhorizons.palettized.section;
 
+import javax.annotation.Nullable;
+
 import net.minecraft.block.Block;
 
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
@@ -27,4 +29,13 @@ public interface PalettizedSection {
 
     /** Sets the block and metadata of an entry in one step, and updates the block counts. */
     void palettized$setBlockState(int x, int y, int z, Block block, int metadata);
+
+    /** Returns {@code null} when every entry reads its column. */
+    @Nullable
+    PalettizedArray<?> palettized$getBiomes();
+
+    void palettized$setBiomes(@Nullable PalettizedArray<?> biomes);
+
+    /** Narrows the 3D biomes, and drops them when every entry reads its column. */
+    void palettized$narrowBiomes();
 }

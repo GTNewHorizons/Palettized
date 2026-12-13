@@ -34,7 +34,9 @@ public class Palettized {
         return Tags.VERSION.equals(remoteVersions.get(MODID));
     }
 
-    /** @throws IllegalStateException if the {@code extendBlockItem} setting of EndlessIDs is off */
+    /**
+     * @throws IllegalStateException if the {@code extendBlockItem} or {@code extendBiome} setting of EndlessIDs is off
+     */
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
         // with the setting off, EndlessIDs doesn't add its block access to sections, and ChunkAPI saves sections from
@@ -43,6 +45,11 @@ public class Palettized {
             throw new IllegalStateException(
                 "Palettized needs the extendBlockItem setting of EndlessIDs (expected extendBlockItem=true in the config of EndlessIDs)");
         }
+        // with the setting off, chunk generators write vanilla's biome array. The palettes don't read that array
+        if (!GeneralConfig.extendBiome) {
+            throw new IllegalStateException(
+                "Palettized needs the extendBiome setting of EndlessIDs (expected extendBiome=true in the config of EndlessIDs)");
+        }
     }
 
     @Mod.EventHandler
@@ -50,12 +57,13 @@ public class Palettized {
         DataRegistry.registerDataManager(new PalettizedBlockManager());
     }
 
-    // ChunkAPI accepts `disableDataManager()` only in postInit. A world saved by EndlessIDs lists the two managers, so
-    // ChunkAPI shows its warning and backs the world up on the first load with Palettized
+    // ChunkAPI accepts `disableDataManager()` only in postInit. A world saved by EndlessIDs lists the three managers,
+    // so ChunkAPI shows its warning and backs the world up on the first load with Palettized
     @Mod.EventHandler
     public void postInit(FMLPostInitializationEvent event) {
         final String ENDLESS_IDS = "endlessids";
         DataRegistry.disableDataManager(ENDLESS_IDS, "blockid");
         DataRegistry.disableDataManager(ENDLESS_IDS, "metadata");
+        DataRegistry.disableDataManager(ENDLESS_IDS, "biome");
     }
 }
