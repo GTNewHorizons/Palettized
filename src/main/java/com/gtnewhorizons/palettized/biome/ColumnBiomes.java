@@ -102,7 +102,7 @@ public final class ColumnBiomes {
     /**
      * Falls back to EndlessIDs' tag, then vanilla's, then unset biomes.
      *
-     * @throws IllegalArgumentException if Palettized's tag is damaged or of another layout version
+     * @throws IllegalArgumentException if Palettized's tag is damaged
      */
     public static PalettizedArray<?> readNbt(NBTTagCompound levelTag) {
         if (levelTag.hasKey(TAG, Constants.NBT.TAG_INT_ARRAY)) {

@@ -10,7 +10,6 @@ import net.minecraft.nbt.NBTTagCompound;
 import org.junit.jupiter.params.provider.Arguments;
 
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
-import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArrayCodec;
 import com.gtnewhorizons.palettized.api.TestArrays;
 
 /** Generates the values and the saved tags of sections for tests. */
@@ -86,7 +85,7 @@ public final class TestSections {
         final int BITS = 2;
         int[] words = new int[PalettizedSection.SIZE * BITS / Integer.SIZE];
         words[0] = 0b1100;
-        int[] header = { PalettizedArrayCodec.LAYOUT_VERSION, PalettizedSection.SIZE, BITS, 1, paletteBlockId, 0, 0 };
+        int[] header = { PalettizedSection.SIZE, BITS, 1, paletteBlockId, 0, 0 };
         int[] ints = Arrays.copyOf(header, header.length + words.length);
         System.arraycopy(words, 0, ints, header.length, words.length);
         return ints;

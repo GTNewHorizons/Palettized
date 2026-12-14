@@ -21,7 +21,7 @@ public final class PalettizedSections {
      * a loaded world. An index past the palette reads as air.
      *
      * @return {@code null} when the section tag has no Palettized data
-     * @throws IOException if the Palettized data is damaged or of another layout version
+     * @throws IOException if the Palettized data is damaged
      */
     @Nullable
     public static int[] readBlockIds(NBTTagCompound sectionTag) throws IOException {
@@ -33,7 +33,7 @@ public final class PalettizedSections {
      * palette reads as metadata 0.
      *
      * @return {@code null} when the section tag has no Palettized data
-     * @throws IOException if the Palettized data is damaged or of another layout version
+     * @throws IOException if the Palettized data is damaged
      */
     @Nullable
     public static int[] readMetadata(NBTTagCompound sectionTag) throws IOException {

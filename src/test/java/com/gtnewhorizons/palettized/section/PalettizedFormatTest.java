@@ -86,7 +86,7 @@ class PalettizedFormatTest {
 
     @Test
     void readRejectsAValueWithStoredProperties() {
-        final int FIRST_STORED_COUNT_INDEX = 6;
+        final int FIRST_STORED_COUNT_INDEX = 5;
         int[] blockIds = TestSections.generateValues(SEED, 17, TestSections.MAX_BLOCK_ID);
         LocalStates states = new LocalStates();
         int[] ints = PalettizedArrayCodec.writeInts(

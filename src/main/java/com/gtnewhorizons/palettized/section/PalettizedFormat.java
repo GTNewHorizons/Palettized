@@ -72,7 +72,7 @@ public final class PalettizedFormat {
         sectionTag.setIntArray(TAG, PalettizedArrayCodec.writeInts(PalettizedArray.copyOf(values, null), states));
     }
 
-    /** @throws IllegalArgumentException if the tag is damaged or of another layout version */
+    /** @throws IllegalArgumentException if the tag is damaged */
     public static int[] readBlockIds(NBTTagCompound sectionTag) {
         int[] blockIds = new int[PalettizedSection.SIZE];
         LocalStates states = readLocalStates(sectionTag, blockIds);
@@ -82,7 +82,7 @@ public final class PalettizedFormat {
         return blockIds;
     }
 
-    /** @throws IllegalArgumentException if the tag is damaged or of another layout version */
+    /** @throws IllegalArgumentException if the tag is damaged */
     public static int[] readMetadata(NBTTagCompound sectionTag) {
         int[] metadata = new int[PalettizedSection.SIZE];
         LocalStates states = readLocalStates(sectionTag, metadata);

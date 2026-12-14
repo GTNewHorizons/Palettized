@@ -10,7 +10,6 @@ import net.minecraft.nbt.NBTTagCompound;
 
 import org.junit.jupiter.api.Test;
 
-import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArrayCodec;
 import com.gtnewhorizons.palettized.section.PalettizedFormat;
 import com.gtnewhorizons.palettized.section.PalettizedSection;
 import com.gtnewhorizons.palettized.section.TestSections;
@@ -37,7 +36,7 @@ class PalettizedSectionsTest {
     @Test
     void damagedSectionThrowsIOException() {
         NBTTagCompound sectionTag = new NBTTagCompound();
-        sectionTag.setIntArray(PalettizedFormat.TAG, new int[] { PalettizedArrayCodec.LAYOUT_VERSION + 1 });
+        sectionTag.setIntArray(PalettizedFormat.TAG, new int[] { PalettizedSection.SIZE + 1 });
         assertThrows(IOException.class, () -> PalettizedSections.readBlockIds(sectionTag));
     }
 }

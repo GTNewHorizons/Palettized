@@ -17,7 +17,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
-import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArrayCodec;
 import com.gtnewhorizons.palettized.api.TestArrays;
 
 /** Checks {@link ColumnBiomes}. */
@@ -115,7 +114,7 @@ class BiomePalettesTest {
         final int BITS = 2;
         int[] words = new int[ColumnBiomes.SIZE * BITS / Integer.SIZE];
         words[0] = 0b1100;
-        int[] header = { PalettizedArrayCodec.LAYOUT_VERSION, ColumnBiomes.SIZE, BITS, 1, biomeId };
+        int[] header = { ColumnBiomes.SIZE, BITS, 1, biomeId };
         int[] ints = Arrays.copyOf(header, header.length + words.length);
         System.arraycopy(words, 0, ints, header.length, words.length);
         NBTTagCompound tag = new NBTTagCompound();
