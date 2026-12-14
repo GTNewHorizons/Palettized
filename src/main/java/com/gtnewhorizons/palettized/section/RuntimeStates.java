@@ -1,8 +1,12 @@
 package com.gtnewhorizons.palettized.section;
 
+import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizons.palettized.state.BlockStates;
 
-/** Maps the state IDs of {@link BlockStates}. In the game, the values of a section's state array are these IDs. */
+/**
+ * Maps the state IDs of {@link BlockStates}. In a loaded section, the values of the section's {@link PalettizedArray}
+ * are these IDs.
+ */
 enum RuntimeStates implements StateCodec {
 
     INSTANCE;

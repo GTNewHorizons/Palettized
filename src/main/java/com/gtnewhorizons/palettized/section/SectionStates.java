@@ -7,8 +7,8 @@ import com.gtnewhorizons.palettized.state.BlockState;
 import com.gtnewhorizons.palettized.state.BlockStates;
 
 /**
- * Splits the state array of a section into an array of block IDs and an array of metadata, and joins the two into a
- * state array. EndlessIDs' arrays, packets and saves keep the two apart.
+ * Splits a section's {@link PalettizedArray} of states into an array of block IDs and an array of metadata, and joins
+ * the two into a {@link PalettizedArray} of states. EndlessIDs' arrays, packets and saves keep the two apart.
  */
 public final class SectionStates {
 
