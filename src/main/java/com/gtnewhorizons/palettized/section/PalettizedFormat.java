@@ -20,9 +20,9 @@ import com.gtnewhorizons.palettized.state.BlockStates;
 public final class PalettizedFormat {
 
     public static final String TAG = "Palettized";
-    // a palette value takes a 4-byte block ID VarInt, a 3-byte metadata VarInt, and a 1-byte stored property count
+    // a palette value takes a 4-byte block ID VarInt and a 3-byte metadata VarInt
     public static final int MAX_SECTION_PACKET_BYTES = PalettizedArrayCodec
-        .countMaxPacketBytes(PalettizedSection.SIZE, 4 + 3 + 1);
+        .countMaxPacketBytes(PalettizedSection.SIZE, 4 + 3);
 
     private PalettizedFormat() {}
 

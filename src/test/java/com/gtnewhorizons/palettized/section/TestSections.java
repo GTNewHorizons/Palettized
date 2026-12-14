@@ -85,7 +85,7 @@ public final class TestSections {
         final int BITS = 2;
         int[] words = new int[PalettizedSection.SIZE * BITS / Integer.SIZE];
         words[0] = 0b1100;
-        int[] header = { PalettizedSection.SIZE, BITS, 1, paletteBlockId, 0, 0 };
+        int[] header = { PalettizedSection.SIZE, BITS, 1, paletteBlockId, 0 };
         int[] ints = Arrays.copyOf(header, header.length + words.length);
         System.arraycopy(words, 0, ints, header.length, words.length);
         return ints;

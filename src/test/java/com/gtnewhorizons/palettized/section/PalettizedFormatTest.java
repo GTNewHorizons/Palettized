@@ -2,7 +2,6 @@ package com.gtnewhorizons.palettized.section;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -21,7 +20,7 @@ import com.gtnewhorizons.palettized.api.PalettizedSections;
 
 /**
  * Checks that {@link PalettizedFormat} and {@link StateCodec} as the value codec read back the block ID and
- * metadata of each entry, and reject a palette value with stored properties.
+ * metadata of each entry.
  */
 class PalettizedFormatTest {
 
@@ -82,22 +81,6 @@ class PalettizedFormatTest {
         assertArrayEquals(air, TestSections.readEndlessIdsValues(EndlessIdsFormat.METADATA, sectionTag));
         assertEquals(SECTION_Y, sectionTag.getByte("Y"));
         assertArrayEquals(light, sectionTag.getByteArray("BlockLight"));
-    }
-
-    @Test
-    void readRejectsAValueWithStoredProperties() {
-        final int FIRST_STORED_COUNT_INDEX = 5;
-        int[] blockIds = TestSections.generateValues(SEED, 17, TestSections.MAX_BLOCK_ID);
-        LocalStates states = new LocalStates();
-        int[] ints = PalettizedArrayCodec.writeInts(
-            PalettizedArray
-                .copyOf(TestSections.encodeStates(states, blockIds, TestSections.deriveMetadata(blockIds)), null),
-            states);
-        ints[FIRST_STORED_COUNT_INDEX] = 1;
-
-        assertThrows(
-            IllegalArgumentException.class,
-            () -> PalettizedArrayCodec.readInts(ints, PalettizedSection.SIZE, new LocalStates(), null));
     }
 
     /** The forms that {@link PalettizedFormat} writes a section in: NBT ints and a packet. */

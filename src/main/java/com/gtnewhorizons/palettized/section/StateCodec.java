@@ -8,7 +8,7 @@ import com.gtnewhorizons.palettized.state.BlockStates;
 
 /**
  * Maps the values of a state array to the block ID and metadata of each state, and back. A save or a packet writes a
- * palette value as the block ID, the metadata and the number of stored properties. The number is 0 in this layout.
+ * palette value as the block ID and the metadata.
  */
 public interface StateCodec extends PaletteValueCodec {
 
@@ -22,31 +22,26 @@ public interface StateCodec extends PaletteValueCodec {
     default void writeValue(int value, IntConsumer output) {
         output.accept(getBlockId(value));
         output.accept(getMetadata(value));
-        output.accept(0);
     }
 
-    /** @throws IllegalArgumentException if the ints are out of range or have stored properties */
+    /** @throws IllegalArgumentException if the ints are out of range */
     @Override
     default int readValue(IntSupplier input) {
         int blockId = input.getAsInt();
         int metadata = input.getAsInt();
-        int storedCount = input.getAsInt();
         boolean validEntry = blockId >= 0 && blockId <= BlockStates.MAX_BLOCK_ID
             && metadata >= 0
-            && metadata <= BlockStates.MAX_METADATA
-            && storedCount == 0;
+            && metadata <= BlockStates.MAX_METADATA;
         if (!validEntry) {
             throw new IllegalArgumentException(
                 "Palette value of block ID " + blockId
-                    + ", metadata "
+                    + " and metadata "
                     + metadata
-                    + " and "
-                    + storedCount
-                    + " stored properties (expected a block ID up to "
+                    + " (expected a block ID up to "
                     + BlockStates.MAX_BLOCK_ID
-                    + ", metadata up to "
+                    + " and metadata up to "
                     + BlockStates.MAX_METADATA
-                    + " and 0 stored properties)");
+                    + ")");
         }
         return getValue(blockId, metadata);
     }
