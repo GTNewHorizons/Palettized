@@ -6,11 +6,11 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
+import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
+import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArrayCodec;
 import com.gtnewhorizons.palettized.Palettized;
-import com.gtnewhorizons.palettized.state.BlockState;
-import com.gtnewhorizons.palettized.state.BlockStates;
 
 /**
  * Reads and writes the state palette of a section in Palettized's saves and packets, through

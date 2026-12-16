@@ -1,7 +1,7 @@
 package com.gtnewhorizons.palettized.section;
 
+import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
-import com.gtnewhorizons.palettized.state.BlockStates;
 
 /**
  * Maps the state IDs of {@link BlockStates}. In a loaded section, the values of the section's {@link PalettizedArray}

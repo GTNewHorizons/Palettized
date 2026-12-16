@@ -11,7 +11,7 @@ public enum Mixins implements IMixins {
 
     // spotless:off
     SECTION_STORAGE(new MixinBuilder("Blocks and metadata of chunk sections in a palette of states")
-            .addCommonMixins("minecraft.MixinBlock", "minecraft.MixinChunk", "minecraft.MixinExtendedBlockStorage")
+            .addCommonMixins("minecraft.MixinChunk", "minecraft.MixinExtendedBlockStorage")
             .setApplyIf(() -> true)
             .setPhase(Phase.EARLY)),
     // the mixin shadows a field that EndlessIDs adds only with `extendBiome`. Skipping the mixin lets preInit report

@@ -9,9 +9,9 @@ import net.minecraft.world.storage.SaveHandler;
 import net.minecraft.world.storage.WorldInfo;
 
 import com.google.common.eventbus.EventBus;
+import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizons.palettized.Palettized;
 import com.gtnewhorizons.palettized.Tags;
-import com.gtnewhorizons.palettized.state.BlockStates;
 
 import cpw.mods.fml.common.DummyModContainer;
 import cpw.mods.fml.common.LoadController;

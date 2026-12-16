@@ -4,13 +4,13 @@ import javax.annotation.Nullable;
 
 import net.minecraft.block.Block;
 
+import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
-import com.gtnewhorizons.palettized.state.BlockState;
 
 /**
  * The state palette that {@code MixinExtendedBlockStorage} adds to
  * {@link net.minecraft.world.chunk.storage.ExtendedBlockStorage}. The values of the array are state IDs, and the
- * objects are the {@link com.gtnewhorizons.palettized.state.BlockState} of each ID.
+ * objects are the {@link BlockState} of each ID.
  */
 public interface PalettizedSection {
 

@@ -3,9 +3,9 @@ package com.gtnewhorizons.palettized.section;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 
+import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PaletteValueCodec;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
-import com.gtnewhorizons.palettized.state.BlockStates;
 
 /**
  * Maps the values of a section's {@link PalettizedArray} to the block ID and metadata of each state, and back. A save

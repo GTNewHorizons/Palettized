@@ -2,9 +2,9 @@ package com.gtnewhorizons.palettized.section;
 
 import java.util.function.ToIntFunction;
 
+import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
+import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
-import com.gtnewhorizons.palettized.state.BlockState;
-import com.gtnewhorizons.palettized.state.BlockStates;
 
 /**
  * Splits a section's {@link PalettizedArray} of states into an array of block IDs and an array of metadata, and joins

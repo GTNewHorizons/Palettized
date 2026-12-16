@@ -16,11 +16,11 @@ import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
 import com.falsepattern.chunk.api.DataManager;
+import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizons.palettized.Palettized;
 import com.gtnewhorizons.palettized.biome.ColumnBiomes;
 import com.gtnewhorizons.palettized.biome.PalettizedColumn;
-import com.gtnewhorizons.palettized.state.BlockStates;
 
 /**
  * Saves and sends section palettes ({@link PalettizedFormat}), section light ({@link SectionLight}) and column
