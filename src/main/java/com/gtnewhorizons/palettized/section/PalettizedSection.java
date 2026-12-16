@@ -27,8 +27,15 @@ public interface PalettizedSection {
      */
     void palettized$narrowChangedStates();
 
-    /** Sets the block and metadata of an entry in one step, and updates the block counts. */
+    /**
+     * Sets the block and metadata of an entry in one step with the default saved values, and updates the block counts.
+     */
     void palettized$setBlockState(int x, int y, int z, Block block, int metadata);
+
+    BlockState palettized$getState(int x, int y, int z);
+
+    /** Sets the state of an entry, and updates the block counts. */
+    void palettized$setState(int x, int y, int z, BlockState state);
 
     /** Drops the array of each light layer whose entries all have one value. */
     void palettized$narrowLight();

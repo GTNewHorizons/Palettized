@@ -388,6 +388,17 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         palettized$replaceBlock(index, palettized$getState(index), block, palettized$maskMetadata(metadata));
     }
 
+    @Override
+    public BlockState palettized$getState(int x, int y, int z) {
+        return palettized$getState(palettized$computeIndex(x, y, z));
+    }
+
+    @Override
+    public void palettized$setState(int x, int y, int z, BlockState state) {
+        int index = palettized$computeIndex(x, y, z);
+        palettized$replaceState(index, palettized$getState(index), state);
+    }
+
     // vanilla's Chunk constructor passes metadata bytes as ints, so a byte of 128 or more arrives negative. Vanilla's
     // NibbleArray keeps the low 4 bits of a negative value, and EndlessIDs does too in a section without its wider
     // metadata arrays
