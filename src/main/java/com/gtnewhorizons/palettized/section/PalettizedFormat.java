@@ -20,9 +20,9 @@ import com.gtnewhorizons.palettized.state.StateStorage;
 public final class PalettizedFormat {
 
     public static final String TAG = "Palettized";
-    // a palette value takes a 4-byte block ID VarInt and a 3-byte metadata VarInt
+    // a palette value takes a 4-byte block ID VarInt, a 3-byte metadata VarInt, and a 5-byte VarInt of the saved values
     public static final int MAX_SECTION_PACKET_BYTES = PalettizedArrayCodec
-        .countMaxPacketBytes(PalettizedSection.SIZE, 4 + 3);
+        .countMaxPacketBytes(PalettizedSection.SIZE, 4 + 3 + 5);
 
     private PalettizedFormat() {}
 
@@ -128,12 +128,12 @@ public final class PalettizedFormat {
 
     public static void writeSectionPacket(ExtendedBlockStorage section, ByteBuffer buffer) {
         PalettizedArrayCodec
-            .writePacket(((PalettizedSection) section).palettized$getStates(), RuntimeStates.INSTANCE, buffer);
+            .writePacket(((PalettizedSection) section).palettized$getStates(), PacketStates.INSTANCE, buffer);
     }
 
     public static void readSectionPacket(ExtendedBlockStorage section, ByteBuffer buffer) {
         PalettizedArray<BlockState> states = PalettizedArrayCodec
-            .readPacket(buffer, PalettizedSection.SIZE, RuntimeStates.INSTANCE, StateStorage::getStateById);
+            .readPacket(buffer, PalettizedSection.SIZE, PacketStates.INSTANCE, StateStorage::getStateById);
         ((PalettizedSection) section).palettized$setStates(states);
     }
 }

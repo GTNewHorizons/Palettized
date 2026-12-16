@@ -16,6 +16,7 @@ import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
 import com.falsepattern.chunk.api.DataManager;
+import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizons.palettized.Palettized;
@@ -180,22 +181,70 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
         SectionLight.readSectionPacket(chunk, section, buffer);
     }
 
+    // ChunkAPI sets the packet's block and metadata from the chunk before this call. ChunkAPI passes x and z
+    // within the chunk, and CubicChunks passes world coordinates
     @Override
-    public void writeBlockToPacket(Chunk chunk, int x, int y, int z, S23PacketBlockChange packet) {}
+    public void writeBlockToPacket(Chunk chunk, int x, int y, int z, S23PacketBlockChange packet) {
+        PalettizedSection section = findSection(chunk, y);
+        BlockState state = section != null ? section.palettized$getState(x & 15, y & 15, z & 15) : null;
+        boolean hasSavedValues = state != null && state.getDefinition()
+            .hasSavedProperties();
+        ((PalettizedBlockChange) packet).palettized$setSavedState(hasSavedValues ? state : null);
+    }
 
+    // the client calls this after World.setBlock() has set the packet's block and metadata with default saved values
     @Override
-    public void readBlockFromPacket(Chunk chunk, int x, int y, int z, S23PacketBlockChange packet) {}
+    public void readBlockFromPacket(Chunk chunk, int x, int y, int z, S23PacketBlockChange packet) {
+        BlockState state = findSavedState(packet);
+        PalettizedSection section = findSection(chunk, y);
+        if (state == null || section == null) {
+            return;
+        }
+        BlockState current = section.palettized$getState(x & 15, y & 15, z & 15);
+        boolean isSameBlock = current.getBlock() == state.getBlock() && current.getMetadata() == state.getMetadata();
+        if (isSameBlock && current != state) {
+            section.palettized$setState(x & 15, y & 15, z & 15, state);
+            int worldX = chunk.xPosition << 4 | x;
+            int worldZ = chunk.zPosition << 4 | z;
+            chunk.worldObj.markBlockRangeForRenderUpdate(worldX, y, worldZ, worldX, y, worldZ);
+        }
+    }
 
-    // EndlessIDs' two managers write the block ID as an int and the metadata as a short
+    @Nullable
+    private static PalettizedSection findSection(Chunk chunk, int y) {
+        ExtendedBlockStorage[] sections = chunk.getBlockStorageArray();
+        int sectionY = y >> 4;
+        return sectionY >= 0 && sectionY < sections.length ? (PalettizedSection) sections[sectionY] : null;
+    }
+
+    // ForgeHooks.onBlockBreakEvent() sets the packet's block to air after ChunkAPI calls writeBlockToPacket(). Drop the
+    // saved values of another block or metadata
+    @Nullable
+    private static BlockState findSavedState(S23PacketBlockChange packet) {
+        BlockState state = ((PalettizedBlockChange) packet).palettized$getSavedState();
+        boolean isPacketState = state != null && state.getBlock() == packet.field_148883_d
+            && state.getMetadata() == packet.field_148884_e;
+        return isPacketState ? state : null;
+    }
+
+    // EndlessIDs' two managers write the block ID as an int and the metadata as a short. The saved values follow as
+    // the index plus 1, with 0 for a state without saved properties
     @Override
     public void writeBlockPacketToBuffer(S23PacketBlockChange packet, PacketBuffer buffer) throws IOException {
         buffer.writeInt(Block.getIdFromBlock(packet.field_148883_d));
         buffer.writeShort(packet.field_148884_e & BlockStates.MAX_METADATA);
+        BlockState state = findSavedState(packet);
+        buffer.writeVarIntToBuffer(state != null ? state.getSavedIndex() + 1 : 0);
     }
 
     @Override
     public void readBlockPacketFromBuffer(S23PacketBlockChange packet, PacketBuffer buffer) throws IOException {
         packet.field_148883_d = Block.getBlockById(buffer.readInt());
         packet.field_148884_e = buffer.readUnsignedShort();
+        int savedIndex = buffer.readVarIntFromBuffer() - 1;
+        BlockState state = savedIndex < 0 ? null
+            : BlockStates.getState(packet.field_148883_d, packet.field_148884_e)
+                .withSavedIndex(savedIndex);
+        ((PalettizedBlockChange) packet).palettized$setSavedState(state);
     }
 }

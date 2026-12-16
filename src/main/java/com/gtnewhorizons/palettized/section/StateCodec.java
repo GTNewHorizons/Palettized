@@ -10,9 +10,12 @@ import com.gtnewhorizons.palettized.state.StateStorage;
 
 /**
  * Maps the values of a section's {@link PalettizedArray} to the block ID and metadata of each state, and back. A save
- * or a packet writes a palette value as the block ID and the metadata.
+ * writes a palette value as the block ID and the metadata.
  */
 public interface StateCodec extends PaletteValueCodec {
+
+    /** The bit of the metadata int that marks saved values after the metadata. */
+    int SAVED_VALUES = BlockStates.MAX_METADATA + 1;
 
     int getBlockId(int value);
 
@@ -31,6 +34,12 @@ public interface StateCodec extends PaletteValueCodec {
     default int readValue(IntSupplier input) {
         int blockId = input.getAsInt();
         int metadata = input.getAsInt();
+        checkEntry(blockId, metadata);
+        return getValue(blockId, metadata);
+    }
+
+    /** @throws IllegalArgumentException if the block ID or the metadata is out of range */
+    static void checkEntry(int blockId, int metadata) {
         boolean validEntry = blockId >= 0 && blockId <= StateStorage.MAX_BLOCK_ID
             && metadata >= 0
             && metadata <= BlockStates.MAX_METADATA;
@@ -45,6 +54,5 @@ public interface StateCodec extends PaletteValueCodec {
                     + BlockStates.MAX_METADATA
                     + ")");
         }
-        return getValue(blockId, metadata);
     }
 }
