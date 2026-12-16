@@ -5,6 +5,7 @@ import java.util.function.ToIntFunction;
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
+import com.gtnewhorizons.palettized.state.StateStorage;
 
 /**
  * Splits a section's {@link PalettizedArray} of states into an array of block IDs and an array of metadata, and joins
@@ -50,11 +51,11 @@ public final class SectionStates {
                 previousBlockId = blockIds[i];
                 previousMetadata = metadata[i];
                 stateId = BlockStates.getState(previousBlockId, previousMetadata)
-                    .getId();
+                    .getStorageId();
             }
             blockIds[i] = stateId;
         }
-        return PalettizedArray.copyOf(blockIds, BlockStates::getStateById);
+        return PalettizedArray.copyOf(blockIds, StateStorage::getStateById);
     }
 
     private static PalettizedArray<?> copyComponent(PalettizedArray<?> states, ToIntFunction<BlockState> component) {
@@ -70,7 +71,7 @@ public final class SectionStates {
         for (int i = 0; i < values.length; i++) {
             if (values[i] != previousStateId) {
                 previousStateId = values[i];
-                previousValue = component.applyAsInt(BlockStates.getStateById(previousStateId));
+                previousValue = component.applyAsInt(StateStorage.getStateById(previousStateId));
             }
             values[i] = previousValue;
         }

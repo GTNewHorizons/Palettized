@@ -7,10 +7,10 @@ import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
-import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArrayCodec;
 import com.gtnewhorizons.palettized.Palettized;
+import com.gtnewhorizons.palettized.state.StateStorage;
 
 /**
  * Reads and writes the state palette of a section in Palettized's saves and packets, through
@@ -45,7 +45,7 @@ public final class PalettizedFormat {
                 sectionTag.getIntArray(TAG),
                 PalettizedSection.SIZE,
                 RuntimeStates.INSTANCE,
-                BlockStates::getStateById);
+                StateStorage::getStateById);
             ((PalettizedSection) section).palettized$setStates(states);
         } catch (IllegalArgumentException exception) {
             Palettized.LOG.error(
@@ -133,7 +133,7 @@ public final class PalettizedFormat {
 
     public static void readSectionPacket(ExtendedBlockStorage section, ByteBuffer buffer) {
         PalettizedArray<BlockState> states = PalettizedArrayCodec
-            .readPacket(buffer, PalettizedSection.SIZE, RuntimeStates.INSTANCE, BlockStates::getStateById);
+            .readPacket(buffer, PalettizedSection.SIZE, RuntimeStates.INSTANCE, StateStorage::getStateById);
         ((PalettizedSection) section).palettized$setStates(states);
     }
 }

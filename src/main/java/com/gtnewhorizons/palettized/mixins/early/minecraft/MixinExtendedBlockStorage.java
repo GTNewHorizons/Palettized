@@ -24,6 +24,7 @@ import com.gtnewhorizons.palettized.section.EndlessIdsFormat;
 import com.gtnewhorizons.palettized.section.LightLayer;
 import com.gtnewhorizons.palettized.section.PalettizedSection;
 import com.gtnewhorizons.palettized.section.SectionLight;
+import com.gtnewhorizons.palettized.state.StateStorage;
 
 /**
  * Stores the blocks and metadata of a section in one palette of states in place of EndlessIDs' arrays. The priority
@@ -39,8 +40,8 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     @Unique
     private static final PalettizedArray<BlockState> palettized$AIR = new PalettizedArray<>(
         SIZE,
-        BlockStates.AIR.getId(),
-        BlockStates::getStateById);
+        StateStorage.AIR.getStorageId(),
+        StateStorage::getStateById);
 
     @Shadow
     private int blockRefCount;
@@ -438,7 +439,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     @Unique
     private void palettized$putState(int index, BlockState state) {
         palettized$changed = true;
-        PalettizedArray<BlockState> updated = palettized$states.set(index, state.getId());
+        PalettizedArray<BlockState> updated = palettized$states.set(index, state.getStorageId());
         // a volatile store costs a fence, and set() usually returns the same array
         if (updated != palettized$states) {
             palettized$states = updated;
@@ -483,7 +484,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         palettized$replaceState(
             index,
             oldState,
-            BlockStates.getState(id & BlockStates.MAX_BLOCK_ID, oldState.getMetadata()));
+            BlockStates.getState(id & StateStorage.MAX_BLOCK_ID, oldState.getMetadata()));
     }
 
     @Override

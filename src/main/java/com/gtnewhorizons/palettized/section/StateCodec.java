@@ -6,6 +6,7 @@ import java.util.function.IntSupplier;
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PaletteValueCodec;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
+import com.gtnewhorizons.palettized.state.StateStorage;
 
 /**
  * Maps the values of a section's {@link PalettizedArray} to the block ID and metadata of each state, and back. A save
@@ -30,7 +31,7 @@ public interface StateCodec extends PaletteValueCodec {
     default int readValue(IntSupplier input) {
         int blockId = input.getAsInt();
         int metadata = input.getAsInt();
-        boolean validEntry = blockId >= 0 && blockId <= BlockStates.MAX_BLOCK_ID
+        boolean validEntry = blockId >= 0 && blockId <= StateStorage.MAX_BLOCK_ID
             && metadata >= 0
             && metadata <= BlockStates.MAX_METADATA;
         if (!validEntry) {
@@ -39,7 +40,7 @@ public interface StateCodec extends PaletteValueCodec {
                     + " and metadata "
                     + metadata
                     + " (expected a block ID up to "
-                    + BlockStates.MAX_BLOCK_ID
+                    + StateStorage.MAX_BLOCK_ID
                     + " and metadata up to "
                     + BlockStates.MAX_METADATA
                     + ")");

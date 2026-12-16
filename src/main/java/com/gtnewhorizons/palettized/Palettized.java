@@ -8,6 +8,7 @@ import org.apache.logging.log4j.Logger;
 import com.falsepattern.chunk.api.DataRegistry;
 import com.falsepattern.endlessids.config.GeneralConfig;
 import com.gtnewhorizons.palettized.section.PalettizedBlockManager;
+import com.gtnewhorizons.palettized.state.StateStorage;
 
 import cpw.mods.fml.common.Mod;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
@@ -39,6 +40,7 @@ public class Palettized {
      */
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
+        StateStorage.register();
         // with the setting off, EndlessIDs doesn't add its block access to sections, and ChunkAPI saves sections from
         // the vanilla block arrays that the palettes replace
         if (!GeneralConfig.extendBlockItem) {
