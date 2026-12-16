@@ -2,18 +2,26 @@ package com.gtnewhorizons.palettized;
 
 import java.util.Map;
 
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.world.WorldServer;
+import net.minecraftforge.common.DimensionManager;
+
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import com.falsepattern.chunk.api.DataRegistry;
 import com.falsepattern.endlessids.config.GeneralConfig;
 import com.gtnewhorizons.palettized.section.PalettizedBlockManager;
+import com.gtnewhorizons.palettized.state.SavedValueNumbers;
 import com.gtnewhorizons.palettized.state.StateStorage;
 
 import cpw.mods.fml.common.Mod;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
 import cpw.mods.fml.common.event.FMLPostInitializationEvent;
 import cpw.mods.fml.common.event.FMLPreInitializationEvent;
+import cpw.mods.fml.common.event.FMLServerAboutToStartEvent;
+import cpw.mods.fml.common.event.FMLServerStartedEvent;
+import cpw.mods.fml.common.event.FMLServerStoppedEvent;
 import cpw.mods.fml.common.network.NetworkCheckHandler;
 import cpw.mods.fml.relauncher.Side;
 
@@ -70,5 +78,28 @@ public class Palettized {
         DataRegistry.disableDataManager(ENDLESS_IDS, "biome");
         DataRegistry.disableDataManager(MINECRAFT, "blocklight");
         DataRegistry.disableDataManager(MINECRAFT, "skylight");
+    }
+
+    // FML doesn't call `PalettizedCoreContainer.readData()` for a new dedicated server world
+    @Mod.EventHandler
+    public void serverAboutToStart(FMLServerAboutToStartEvent event) {
+        SavedValueNumbers.loadWorld(new NBTTagCompound());
+    }
+
+    // a chunk saved before level.dat could have numbers that the saved table doesn't have. The server saves chunks from
+    // the first tick on, after this event
+    @Mod.EventHandler
+    public void serverStarted(FMLServerStartedEvent event) {
+        if (SavedValueNumbers.hasTableGrown()) {
+            WorldServer overworld = DimensionManager.getWorld(0);
+            overworld.getSaveHandler()
+                .saveWorldInfo(overworld.getWorldInfo());
+        }
+    }
+
+    // the client writes the level.dat of a new singleplayer world before that world's server starts
+    @Mod.EventHandler
+    public void serverStopped(FMLServerStoppedEvent event) {
+        SavedValueNumbers.unloadWorld();
     }
 }

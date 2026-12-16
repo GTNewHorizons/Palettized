@@ -2,9 +2,11 @@ package com.gtnewhorizons.palettized.section;
 
 import java.util.Arrays;
 
+import javax.annotation.Nullable;
+
 /**
  * Numbers the (block ID, metadata) pairs of one section from 0 in first-call order of {@link #getValue}.
- * {@code LocalStates} doesn't use the block registry.
+ * {@code LocalStates} doesn't use the block registry. Saved values are dropped.
  */
 final class LocalStates implements StateCodec {
 
@@ -30,8 +32,18 @@ final class LocalStates implements StateCodec {
         return metadata[value];
     }
 
+    @Nullable
     @Override
-    public int getValue(int blockId, int metadataValue) {
+    public int[] getSavedNumbers(int value) {
+        return null;
+    }
+
+    @Override
+    public int getValue(int blockId, int metadataValue, int[] savedNumbers) {
+        return getValue(blockId, metadataValue);
+    }
+
+    int getValue(int blockId, int metadataValue) {
         long pair = (long) blockId << Integer.SIZE | metadataValue;
         if (pair == lastPair) {
             return lastValue;
