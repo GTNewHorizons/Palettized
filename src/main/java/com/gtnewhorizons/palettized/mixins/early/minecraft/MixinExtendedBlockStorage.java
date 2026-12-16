@@ -465,7 +465,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         BlockState oldState = palettized$getState(index);
         int newMetadata = palettized$maskMetadata(metadata);
         if (oldState.getMetadata() != newMetadata) {
-            palettized$putState(index, BlockStates.getStateWithMetadata(oldState, newMetadata));
+            palettized$putState(index, oldState.withMetadata(newMetadata));
         }
     }
 
