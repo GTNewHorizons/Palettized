@@ -32,6 +32,10 @@ public enum Mixins implements IMixins {
             .addCommonMixins("minecraft.MixinBlockPistonBase", "minecraft.MixinTileEntityPiston", "minecraft.MixinWorld")
             .setApplyIf(() -> true)
             .setPhase(Phase.EARLY)),
+    BLOCK_SNAPSHOT_SAVED_VALUES(new MixinBuilder("Saved values of blocks that a cancelled placement restores")
+            .addCommonMixins("forge.MixinBlockSnapshot")
+            .setApplyIf(() -> true)
+            .setPhase(Phase.EARLY)),
     SECTION_DATA(new MixinBuilder("EndlessIDs' block managers read and write the palettes for direct callers")
             .addCommonMixins("endlessids.MixinBlockIDManager", "endlessids.MixinBlockMetaManager")
             .setApplyIf(() -> true)
