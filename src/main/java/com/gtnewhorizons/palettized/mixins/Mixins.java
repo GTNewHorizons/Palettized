@@ -20,6 +20,10 @@ public enum Mixins implements IMixins {
             .addCommonMixins("minecraft.MixinChunkBiomes")
             .setApplyIf(() -> GeneralConfig.extendBiome)
             .setPhase(Phase.EARLY)),
+    CHUNK_CACHE_STATES(new MixinBuilder("Saved values in ChunkCache")
+            .addCommonMixins("minecraft.MixinChunkCache")
+            .setApplyIf(() -> true)
+            .setPhase(Phase.EARLY)),
     BLOCK_CHANGE_SAVED_VALUES(new MixinBuilder("Saved values in block change packets")
             .addCommonMixins("minecraft.MixinS23PacketBlockChange")
             .setApplyIf(() -> true)

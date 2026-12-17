@@ -185,7 +185,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
     // within the chunk, and CubicChunks passes world coordinates
     @Override
     public void writeBlockToPacket(Chunk chunk, int x, int y, int z, S23PacketBlockChange packet) {
-        PalettizedSection section = findSection(chunk, y);
+        PalettizedSection section = PalettizedSection.findSection(chunk, y);
         BlockState state = section != null ? section.palettized$getState(x & 15, y & 15, z & 15) : null;
         boolean hasSavedValues = state != null && state.getDefinition()
             .hasSavedProperties();
@@ -196,7 +196,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
     @Override
     public void readBlockFromPacket(Chunk chunk, int x, int y, int z, S23PacketBlockChange packet) {
         BlockState state = findSavedState(packet);
-        PalettizedSection section = findSection(chunk, y);
+        PalettizedSection section = PalettizedSection.findSection(chunk, y);
         if (state == null || section == null) {
             return;
         }
@@ -208,13 +208,6 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
             int worldZ = chunk.zPosition << 4 | z;
             chunk.worldObj.markBlockRangeForRenderUpdate(worldX, y, worldZ, worldX, y, worldZ);
         }
-    }
-
-    @Nullable
-    private static PalettizedSection findSection(Chunk chunk, int y) {
-        ExtendedBlockStorage[] sections = chunk.getBlockStorageArray();
-        int sectionY = y >> 4;
-        return sectionY >= 0 && sectionY < sections.length ? (PalettizedSection) sections[sectionY] : null;
     }
 
     // ForgeHooks.onBlockBreakEvent() sets the packet's block to air after ChunkAPI calls writeBlockToPacket(). Drop the
