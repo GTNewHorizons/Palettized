@@ -63,8 +63,8 @@ public final class PistonMoves {
     }
 
     /**
-     * During a piston event, gives {@code piston} the state at the source position of the move. The state needs saved
-     * properties, and the stored block and metadata of {@code piston}.
+     * During a piston event, gives {@code piston} the state at the source position of the move, if that state has saved
+     * properties and has the block and the metadata that {@code piston} stores.
      */
     public static void attachMovedState(World world, int x, int y, int z, TileEntityPiston piston) {
         PistonMoves moves = ACTIVE.get();

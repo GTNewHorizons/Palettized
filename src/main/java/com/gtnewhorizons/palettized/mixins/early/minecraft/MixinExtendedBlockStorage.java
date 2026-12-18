@@ -405,7 +405,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     @Unique
     private static int palettized$maskMetadata(int metadata) {
         final int NIBBLE_MASK = 0xF;
-        return metadata < 0 ? metadata & NIBBLE_MASK : metadata & BlockStates.MAX_METADATA;
+        return metadata < 0 ? metadata & NIBBLE_MASK : metadata & StateStorage.MAX_METADATA;
     }
 
     @Unique

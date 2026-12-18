@@ -70,8 +70,8 @@ final class SavedValueTable {
     }
 
     /**
-     * Appends each property and value of {@code valueNamesByProperty} that the table doesn't list for the block, in
-     * the map's order. Returns true if the table grew.
+     * Appends each property and value of {@code valueNamesByProperty} that the table doesn't list for the block, in the
+     * map's order. Returns true if the table grew.
      */
     boolean merge(String blockName, Map<String, List<String>> valueNamesByProperty) {
         List<TableProperty> properties = propertiesByBlock.computeIfAbsent(blockName, name -> new ArrayList<>());

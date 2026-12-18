@@ -91,9 +91,9 @@ public final class SavedValueNumbers {
     /**
      * Returns {@code state} with the saved values of {@code savedNumbers}. A property without a number gets the default
      * value. A property without the value of the number gets the default value too, and the first such reset of each
-     * block is logged.
+     * block is logged. A property whose number the table doesn't have is reset the same way.
      *
-     * @throws IllegalArgumentException if a number is out of the table's range
+     * @throws IllegalArgumentException if a number is below {@link BlockNumbering#ABSENT}
      * @throws IllegalStateException    if the loaded world's table doesn't list the block
      */
     public static BlockState readSavedValues(BlockState state, int[] savedNumbers) {

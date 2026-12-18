@@ -22,6 +22,7 @@ import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizons.palettized.Palettized;
 import com.gtnewhorizons.palettized.biome.ColumnBiomes;
 import com.gtnewhorizons.palettized.biome.PalettizedColumn;
+import com.gtnewhorizons.palettized.state.StateStorage;
 
 /**
  * Saves and sends section palettes ({@link PalettizedFormat}), section light ({@link SectionLight}) and column
@@ -181,8 +182,8 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
         SectionLight.readSectionPacket(chunk, section, buffer);
     }
 
-    // ChunkAPI sets the packet's block and metadata from the chunk before this call. ChunkAPI passes x and z
-    // within the chunk, and CubicChunks passes world coordinates
+    // ChunkAPI sets the packet's block and metadata from the chunk before this call. ChunkAPI passes x and z within the
+    // chunk, and CubicChunks passes world coordinates
     @Override
     public void writeBlockToPacket(Chunk chunk, int x, int y, int z, S23PacketBlockChange packet) {
         PalettizedSection section = PalettizedSection.findSection(chunk, y);
@@ -220,12 +221,12 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
         return isPacketState ? state : null;
     }
 
-    // EndlessIDs' two managers write the block ID as an int and the metadata as a short. The saved values follow as
-    // the index plus 1, with 0 for a state without saved properties
+    // EndlessIDs' two managers write the block ID as an int and the metadata as a short. The saved values follow as the
+    // index plus 1, with 0 for a state without saved properties
     @Override
     public void writeBlockPacketToBuffer(S23PacketBlockChange packet, PacketBuffer buffer) throws IOException {
         buffer.writeInt(Block.getIdFromBlock(packet.field_148883_d));
-        buffer.writeShort(packet.field_148884_e & BlockStates.MAX_METADATA);
+        buffer.writeShort(packet.field_148884_e & StateStorage.MAX_METADATA);
         BlockState state = findSavedState(packet);
         buffer.writeVarIntToBuffer(state != null ? state.getSavedIndex() + 1 : 0);
     }

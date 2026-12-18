@@ -5,7 +5,6 @@ import java.util.function.IntSupplier;
 
 import javax.annotation.Nullable;
 
-import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PaletteValueCodec;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizons.palettized.state.SavedValueNumbers;
@@ -24,7 +23,7 @@ import com.gtnewhorizons.palettized.state.StateStorage;
 public interface StateCodec extends PaletteValueCodec {
 
     /** The bit of the metadata int that marks saved values after the metadata. */
-    int SAVED_VALUES = BlockStates.MAX_METADATA + 1;
+    int SAVED_VALUES = StateStorage.MAX_METADATA + 1;
     int MAX_SAVED_VALUES = 1024;
     int[] NO_SAVED_NUMBERS = {};
 
@@ -79,7 +78,7 @@ public interface StateCodec extends PaletteValueCodec {
     static void checkEntry(int blockId, int metadata) {
         boolean validEntry = blockId >= 0 && blockId <= StateStorage.MAX_BLOCK_ID
             && metadata >= 0
-            && metadata <= BlockStates.MAX_METADATA;
+            && metadata <= StateStorage.MAX_METADATA;
         if (!validEntry) {
             throw new IllegalArgumentException(
                 "Palette value of block ID " + blockId
@@ -88,7 +87,7 @@ public interface StateCodec extends PaletteValueCodec {
                     + " (expected a block ID up to "
                     + StateStorage.MAX_BLOCK_ID
                     + " and metadata up to "
-                    + BlockStates.MAX_METADATA
+                    + StateStorage.MAX_METADATA
                     + ")");
         }
     }

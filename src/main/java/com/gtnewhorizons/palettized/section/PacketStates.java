@@ -10,8 +10,8 @@ import com.gtnewhorizons.palettized.state.StateStorage;
 
 /**
  * Writes the state IDs of {@link StateStorage} in packets as the block ID and the metadata, then
- * {@link BlockState#getSavedIndex} for a state with saved properties. The client and the server have the same
- * property definitions, so the index stands for the same saved values on both.
+ * {@link BlockState#getSavedIndex} for a state with saved properties. The client and the server have the same property
+ * definitions, so the index stands for the same saved values on both.
  */
 enum PacketStates implements PaletteValueCodec {
 
@@ -30,7 +30,7 @@ enum PacketStates implements PaletteValueCodec {
         output.accept(state.getSavedIndex());
     }
 
-    /** @throws IllegalArgumentException if the ints are out of range */
+    /** @throws IllegalArgumentException for a block ID, a metadata, or a saved index out of range */
     @Override
     public int readValue(IntSupplier input) {
         int blockId = input.getAsInt();

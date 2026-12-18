@@ -26,6 +26,7 @@ class SavedValueTableTest {
     private static final long SEED = 1;
     private static final int TRIALS = 300;
     private static final String BLOCK = "mod:block";
+    private static final List<String> VALUE_NAMES = Arrays.asList("x", "y");
 
     @Test
     void mergeOnlyAppends() {
@@ -121,16 +122,33 @@ class SavedValueTableTest {
     }
 
     @Test
-    void numbersOutsideTheTableThrow() {
-        SavedValueTable table = new SavedValueTable();
-        Map<String, List<String>> definition = new LinkedHashMap<>();
-        definition.put("a", Arrays.asList("x", "y"));
-        table.merge(BLOCK, definition);
-        BlockNumbering numbering = new BlockNumbering(definition, table.getProperties(BLOCK));
-        int[][] damagedNumbers = { { 0, 0 }, { 2 }, { BlockNumbering.ABSENT - 1 } };
-        for (int[] savedNumbers : damagedNumbers) {
-            assertThrows(IllegalArgumentException.class, () -> numbering.readNumbers(savedNumbers, new int[1]));
+    void numbersOutsideTheTableKeepTheDefault() {
+        final int DEFAULT = 1;
+        BlockNumbering numbering = numberOneProperty();
+        Random random = new Random(SEED);
+        for (int trial = 0; trial < TRIALS; trial++) {
+            int number = trial == 0 ? VALUE_NAMES.size() : VALUE_NAMES.size() + random.nextInt(Short.MAX_VALUE);
+            int[] valueIndexes = { DEFAULT };
+            assertFalse(numbering.readNumbers(new int[] { number }, valueIndexes));
+            assertEquals(DEFAULT, valueIndexes[0]);
         }
+        int[] valueIndexes = { DEFAULT };
+        assertFalse(numbering.readNumbers(new int[] { 0, 0 }, valueIndexes));
+        assertEquals(0, valueIndexes[0]);
+    }
+
+    @Test
+    void numberBelowAbsentThrows() {
+        BlockNumbering numbering = numberOneProperty();
+        int[] damagedNumbers = { BlockNumbering.ABSENT - 1 };
+        assertThrows(IllegalArgumentException.class, () -> numbering.readNumbers(damagedNumbers, new int[1]));
+    }
+
+    private static BlockNumbering numberOneProperty() {
+        SavedValueTable table = new SavedValueTable();
+        Map<String, List<String>> definition = Collections.singletonMap("a", VALUE_NAMES);
+        table.merge(BLOCK, definition);
+        return new BlockNumbering(definition, table.getProperties(BLOCK));
     }
 
     /** Picks properties and values from small pools of names, so two definitions share some names. */

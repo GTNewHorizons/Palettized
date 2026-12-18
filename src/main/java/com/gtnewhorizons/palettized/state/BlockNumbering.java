@@ -8,8 +8,8 @@ import java.util.Map;
 import com.gtnewhorizons.palettized.state.SavedValueTable.TableProperty;
 
 /**
- * Maps the saved values of one block between the value indexes of the block's property definition and the world
- * numbers of the block's {@link SavedValueTable} properties.
+ * Maps the saved values of one block between the value indexes of the block's property definition and the world numbers
+ * of the block's {@link SavedValueTable} properties.
  */
 final class BlockNumbering {
 
@@ -83,35 +83,28 @@ final class BlockNumbering {
 
     /**
      * Overwrites each entry of {@code valueIndexes} with the value index of the property's world number. An entry stays
-     * the same when {@code savedNumbers} doesn't have a number for the property, or when the definition doesn't have
-     * the value of the number. Returns false in the second case.
+     * the same when {@code savedNumbers} doesn't have a number for the property, or when the table or the definition
+     * doesn't have the value of the number. Returns false in the second case, and for more numbers than the table has
+     * properties.
      *
-     * @throws IllegalArgumentException if {@code savedNumbers} has more numbers than the table has properties, or a
-     *                                  number that the table doesn't have
+     * @throws IllegalArgumentException for a number below {@link #ABSENT}
      */
     boolean readNumbers(int[] savedNumbers, int[] valueIndexes) {
-        if (savedNumbers.length > savedIndexByTableIndex.length) {
-            throw new IllegalArgumentException(
-                "Palette value with " + savedNumbers.length
-                    + " saved values (expected up to "
-                    + savedIndexByTableIndex.length
-                    + ")");
-        }
-        boolean isComplete = true;
-        for (int tableIndex = 0; tableIndex < savedNumbers.length; tableIndex++) {
+        int tableSize = savedIndexByTableIndex.length;
+        boolean isComplete = savedNumbers.length <= tableSize;
+        for (int tableIndex = 0; tableIndex < Math.min(savedNumbers.length, tableSize); tableIndex++) {
             int number = savedNumbers[tableIndex];
             if (number == ABSENT) {
                 continue;
             }
-            int[] tableValueIndexes = valueIndexByNumber[tableIndex];
-            if (number < 0 || number >= tableValueIndexes.length) {
+            if (number < 0) {
                 throw new IllegalArgumentException(
-                    "Saved value number " + number
-                        + " (expected "
-                        + ABSENT
-                        + " to "
-                        + (tableValueIndexes.length - 1)
-                        + ")");
+                    "Saved value number " + number + " (expected " + ABSENT + " or more)");
+            }
+            int[] tableValueIndexes = valueIndexByNumber[tableIndex];
+            if (number >= tableValueIndexes.length) {
+                isComplete = false;
+                continue;
             }
             int savedIndex = savedIndexByTableIndex[tableIndex];
             if (savedIndex < 0) {

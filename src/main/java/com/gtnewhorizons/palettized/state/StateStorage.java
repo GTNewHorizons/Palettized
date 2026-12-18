@@ -17,7 +17,8 @@ import com.gtnewhorizon.gtnhlib.api.blockstate.IBlockStateStorage;
 import com.gtnewhorizons.palettized.section.PalettizedSection;
 
 /**
- * Numbers GTNHLib's block states for the palettes of sections, and reads and writes the states of worlds. Class
+ * {@code StateStorage} is Palettized's {@link IBlockStateStorage}. It gives each {@link BlockState} the ID that the
+ * palettes of sections store, and reads and writes the {@code BlockState} of a position in a world. Class
  * initialization registers the storage with {@link BlockStates}.
  *
  * <p>
@@ -27,6 +28,7 @@ import com.gtnewhorizons.palettized.section.PalettizedSection;
 public final class StateStorage implements IBlockStateStorage {
 
     public static final int MAX_BLOCK_ID = 0xFFFFFF;
+    public static final int MAX_METADATA = BlockStates.MAX_METADATA;
 
     private static final int INITIAL_STATE_CAPACITY = 1024;
     private static final StateStorage INSTANCE = new StateStorage();
