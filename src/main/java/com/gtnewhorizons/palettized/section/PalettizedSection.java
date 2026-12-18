@@ -3,18 +3,28 @@ package com.gtnewhorizons.palettized.section;
 import javax.annotation.Nullable;
 
 import net.minecraft.block.Block;
+import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
+import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
-import com.gtnewhorizons.palettized.state.BlockState;
 
 /**
  * The state palette that {@code MixinExtendedBlockStorage} adds to
  * {@link net.minecraft.world.chunk.storage.ExtendedBlockStorage}. The values of the array are state IDs, and the
- * objects are the {@link com.gtnewhorizons.palettized.state.BlockState} of each ID.
+ * objects are the {@link BlockState} of each ID.
  */
 public interface PalettizedSection {
 
     int SIZE = 4096;
+
+    /** Returns the section at the block height {@code y}, or null when the chunk doesn't have the section. */
+    @Nullable
+    static PalettizedSection findSection(Chunk chunk, int y) {
+        ExtendedBlockStorage[] sections = chunk.getBlockStorageArray();
+        int sectionY = y >> 4;
+        return sectionY >= 0 && sectionY < sections.length ? (PalettizedSection) sections[sectionY] : null;
+    }
 
     PalettizedArray<BlockState> palettized$getStates();
 
@@ -27,8 +37,15 @@ public interface PalettizedSection {
      */
     void palettized$narrowChangedStates();
 
-    /** Sets the block and metadata of an entry in one step, and updates the block counts. */
+    /**
+     * Sets the block and metadata of an entry in one step with the default saved values, and updates the block counts.
+     */
     void palettized$setBlockState(int x, int y, int z, Block block, int metadata);
+
+    BlockState palettized$getState(int x, int y, int z);
+
+    /** Sets the state of an entry, and updates the block counts. */
+    void palettized$setState(int x, int y, int z, BlockState state);
 
     /** Drops the array of each light layer whose entries all have one value. */
     void palettized$narrowLight();

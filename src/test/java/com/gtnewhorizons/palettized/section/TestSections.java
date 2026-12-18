@@ -54,7 +54,7 @@ public final class TestSections {
     public static int[] encodeStates(StateCodec states, int[] blockIds, int[] metadata) {
         int[] values = new int[blockIds.length];
         for (int i = 0; i < values.length; i++) {
-            values[i] = states.getValue(blockIds[i], metadata[i]);
+            values[i] = states.getValue(blockIds[i], metadata[i], StateCodec.NO_SAVED_NUMBERS);
         }
         return values;
     }
