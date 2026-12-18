@@ -22,12 +22,14 @@ import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizons.palettized.Palettized;
 import com.gtnewhorizons.palettized.biome.ColumnBiomes;
 import com.gtnewhorizons.palettized.biome.PalettizedColumn;
+import com.gtnewhorizons.palettized.height.ColumnHeights;
 import com.gtnewhorizons.palettized.state.StateStorage;
 
 /**
  * Saves and sends section palettes ({@link PalettizedFormat}), section light ({@link SectionLight}) and column
- * biomes ({@link ColumnBiomes}) in place of the managers of EndlessIDs and vanilla light. Sections saved by EndlessIDs
- * load through {@link EndlessIdsFormat}.
+ * biomes ({@link ColumnBiomes}), and saves column heights ({@link ColumnHeights}). {@link Palettized#postInit}
+ * disables the managers of EndlessIDs and vanilla that saved these. Sections saved by EndlessIDs load through
+ * {@link EndlessIdsFormat}.
  */
 public final class PalettizedBlockManager implements DataManager.SubChunkDataManager, DataManager.ChunkDataManager,
     DataManager.PacketDataManager, DataManager.CubicPacketDataManager, DataManager.BlockPacketDataManager {
@@ -36,7 +38,8 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
 
     // ChunkAPI warns and backs the world up when the version changes, so the version is the save layout and changes
     // only with the format
-    private static final int SAVE_VERSION = 1;
+    private static final int SAVE_VERSION = 2;
+    private static final String LIGHT_POPULATED_TAG = "LightPopulated";
 
     @Override
     public String domain() {
@@ -120,9 +123,11 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
         PalettizedColumn column = (PalettizedColumn) chunk;
         column.palettized$narrowBiomes();
         ColumnBiomes.writeNbt(column.palettized$getBiomes(), levelTag);
+        ColumnHeights.writeNbt(chunk.heightMap, levelTag);
+        levelTag.setBoolean(LIGHT_POPULATED_TAG, chunk.isLightPopulated);
     }
 
-    /** A damaged tag leaves the biomes unset. */
+    /** A damaged biome tag leaves the biomes unset, and a damaged height tag leaves the heights at 0. */
     @Override
     public void readChunkFromNBT(Chunk chunk, NBTTagCompound levelTag) {
         PalettizedColumn column = (PalettizedColumn) chunk;
@@ -132,12 +137,21 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
             Palettized.LOG.error("biomes.damaged chunkX={} chunkZ={}", chunk.xPosition, chunk.zPosition, exception);
             column.palettized$setBiomes(ColumnBiomes.getUnset());
         }
+        try {
+            chunk.heightMap = ColumnHeights.readNbt(levelTag);
+        } catch (IllegalArgumentException exception) {
+            Palettized.LOG.error("heights.damaged chunkX={} chunkZ={}", chunk.xPosition, chunk.zPosition, exception);
+            chunk.heightMap = new int[ColumnHeights.SIZE];
+        }
+        chunk.isLightPopulated = levelTag.getBoolean(LIGHT_POPULATED_TAG);
     }
 
     @Override
     public void cloneChunk(Chunk from, Chunk to) {
         PalettizedArray<?> biomes = ((PalettizedColumn) from).palettized$getBiomes();
         ((PalettizedColumn) to).palettized$setBiomes(ColumnBiomes.copy(biomes));
+        to.heightMap = from.heightMap.clone();
+        to.isLightPopulated = from.isLightPopulated;
     }
 
     @Override

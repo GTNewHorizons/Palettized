@@ -78,6 +78,7 @@ public class Palettized {
         DataRegistry.disableDataManager(ENDLESS_IDS, "biome");
         DataRegistry.disableDataManager(MINECRAFT, "blocklight");
         DataRegistry.disableDataManager(MINECRAFT, "skylight");
+        DataRegistry.disableDataManager(MINECRAFT, "lighting");
     }
 
     // FML doesn't call `PalettizedCoreContainer.readData()` for a new dedicated server world
