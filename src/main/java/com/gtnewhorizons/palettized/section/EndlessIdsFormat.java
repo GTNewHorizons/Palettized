@@ -10,6 +10,7 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
+import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 
 /**
@@ -143,9 +144,28 @@ public enum EndlessIdsFormat {
     }
 
     // EndlessIDs' block ID manager and metadata manager each copy one part of a section. A state has both parts, so
-    // each manager copies the section's whole `PalettizedArray`
+    // each manager copies the section's whole `PalettizedArray`. A section read in EndlessIDs' format has default saved
+    // values. An entry of `to` keeps the old state when the block and the metadata stay the same
     public void copySection(ExtendedBlockStorage from, ExtendedBlockStorage to) {
+        PalettizedSection target = (PalettizedSection) to;
+        PalettizedArray<BlockState> oldStates = target.palettized$getStates();
         PalettizedFormat.copySection(from, to);
+        for (int index = 0; index < PalettizedSection.SIZE; index++) {
+            BlockState oldState = oldStates.getObject(index);
+            if (!oldState.getDefinition()
+                .hasSavedProperties()) {
+                continue;
+            }
+            int x = index & 15;
+            int y = index >> 8;
+            int z = index >> 4 & 15;
+            BlockState newState = target.palettized$getState(x, y, z);
+            boolean isSameBlock = newState.getBlock() == oldState.getBlock()
+                && newState.getMetadata() == oldState.getMetadata();
+            if (isSameBlock && newState != oldState) {
+                target.palettized$setState(x, y, z, oldState);
+            }
+        }
     }
 
     void writeNbt(PalettizedArray<?> array, NBTTagCompound sectionTag) {

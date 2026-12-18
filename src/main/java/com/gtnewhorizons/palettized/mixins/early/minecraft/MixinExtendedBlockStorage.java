@@ -17,13 +17,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.falsepattern.endlessids.Hooks;
 import com.falsepattern.endlessids.mixin.helpers.SubChunkBlockHook;
+import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
+import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizons.palettized.section.EndlessIdsFormat;
 import com.gtnewhorizons.palettized.section.LightLayer;
 import com.gtnewhorizons.palettized.section.PalettizedSection;
 import com.gtnewhorizons.palettized.section.SectionLight;
-import com.gtnewhorizons.palettized.state.BlockState;
-import com.gtnewhorizons.palettized.state.BlockStates;
+import com.gtnewhorizons.palettized.state.StateStorage;
 
 /**
  * Stores the blocks and metadata of a section in one palette of states in place of EndlessIDs' arrays. The priority
@@ -39,8 +40,8 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     @Unique
     private static final PalettizedArray<BlockState> palettized$AIR = new PalettizedArray<>(
         SIZE,
-        BlockStates.AIR.getId(),
-        BlockStates::getStateById);
+        StateStorage.AIR.getStorageId(),
+        StateStorage::getStateById);
 
     @Shadow
     private int blockRefCount;
@@ -387,13 +388,24 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         palettized$replaceBlock(index, palettized$getState(index), block, palettized$maskMetadata(metadata));
     }
 
+    @Override
+    public BlockState palettized$getState(int x, int y, int z) {
+        return palettized$getState(palettized$computeIndex(x, y, z));
+    }
+
+    @Override
+    public void palettized$setState(int x, int y, int z, BlockState state) {
+        int index = palettized$computeIndex(x, y, z);
+        palettized$replaceState(index, palettized$getState(index), state);
+    }
+
     // vanilla's Chunk constructor passes metadata bytes as ints, so a byte of 128 or more arrives negative. Vanilla's
     // NibbleArray keeps the low 4 bits of a negative value, and EndlessIDs does too in a section without its wider
     // metadata arrays
     @Unique
     private static int palettized$maskMetadata(int metadata) {
         final int NIBBLE_MASK = 0xF;
-        return metadata < 0 ? metadata & NIBBLE_MASK : metadata & BlockStates.MAX_METADATA;
+        return metadata < 0 ? metadata & NIBBLE_MASK : metadata & StateStorage.MAX_METADATA;
     }
 
     @Unique
@@ -438,7 +450,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     @Unique
     private void palettized$putState(int index, BlockState state) {
         palettized$changed = true;
-        PalettizedArray<BlockState> updated = palettized$states.set(index, state.getId());
+        PalettizedArray<BlockState> updated = palettized$states.set(index, state.getStorageId());
         // a volatile store costs a fence, and set() usually returns the same array
         if (updated != palettized$states) {
             palettized$states = updated;
@@ -464,7 +476,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         BlockState oldState = palettized$getState(index);
         int newMetadata = palettized$maskMetadata(metadata);
         if (oldState.getMetadata() != newMetadata) {
-            palettized$putState(index, BlockStates.getStateWithMetadata(oldState, newMetadata));
+            palettized$putState(index, oldState.withMetadata(newMetadata));
         }
     }
 
@@ -483,7 +495,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         palettized$replaceState(
             index,
             oldState,
-            BlockStates.getState(id & BlockStates.MAX_BLOCK_ID, oldState.getMetadata()));
+            BlockStates.getState(id & StateStorage.MAX_BLOCK_ID, oldState.getMetadata()));
     }
 
     @Override
