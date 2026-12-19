@@ -40,7 +40,13 @@ public enum Mixins implements IMixins {
             .addCommonMixins("endlessids.MixinBlockIDManager", "endlessids.MixinBlockMetaManager")
             .setApplyIf(() -> true)
             .setPhase(Phase.EARLY)),
-    TERRAIN_TAG(new MixinBuilder("The encoded bytes of a section's terrain tag").addCommonMixins("minecraft.MixinNBTTagByteArray")
+    CHUNK_STORAGE(new MixinBuilder("Chunks in Palettized files in place of region files")
+            .addCommonMixins(
+                    "minecraft.AccessorPendingChunk",
+                    "minecraft.MixinAnvilChunkLoader",
+                    "minecraft.MixinMinecraftServer",
+                    "minecraft.MixinNBTTagByteArray",
+                    "minecraft.MixinWorldServer")
             .setApplyIf(() -> true)
             .setPhase(Phase.EARLY)),
     CONVERSION_PROGRESS(new MixinBuilder("The conversion pass's progress on the loading screen")
