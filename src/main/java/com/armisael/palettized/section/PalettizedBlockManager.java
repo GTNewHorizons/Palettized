@@ -34,11 +34,9 @@ import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 public final class PalettizedBlockManager implements DataManager.SubChunkDataManager, DataManager.ChunkDataManager,
     DataManager.PacketDataManager, DataManager.CubicPacketDataManager, DataManager.BlockPacketDataManager {
 
-    private static final int SECTIONS = 16;
+    public static final int SAVE_VERSION = 1;
 
-    // ChunkAPI warns and backs the world up when the version changes, so the version is the save layout and changes
-    // only with the format
-    private static final int SAVE_VERSION = 2;
+    private static final int SECTIONS = 16;
     private static final String LIGHT_POPULATED_TAG = "LightPopulated";
 
     @Override

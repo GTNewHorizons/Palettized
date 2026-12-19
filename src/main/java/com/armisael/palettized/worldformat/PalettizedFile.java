@@ -1,0 +1,738 @@
+package com.armisael.palettized.worldformat;
+
+import java.io.BufferedOutputStream;
+import java.io.Closeable;
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.io.SyncFailedException;
+import java.nio.BufferUnderflowException;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.TreeMap;
+import java.util.function.Predicate;
+
+import javax.annotation.Nullable;
+
+import com.armisael.palettized.Palettized;
+import com.armisael.palettized.section.PalettizedBlockManager;
+import com.github.bsideup.jabel.Desugar;
+
+/**
+ * A file with the records of 32 by 32 chunk columns. {@link PalettizedFileFormat} has the bytes.
+ *
+ * <p>
+ * A write appends one batch, and the index in memory has the newest record of each key. {@link #close} appends the
+ * index and a trailer. {@link #open} reads the two, or scans the batches of a file that doesn't end in a valid trailer.
+ *
+ * <p>
+ * Any thread may call these methods, the lock is this object. {@link #compact} copies the records without the lock, so
+ * reads and writes go on during the copy.
+ */
+public final class PalettizedFile implements Closeable {
+
+    private final Path path;
+    private final boolean hasSections;
+    private final Set<String> installedManagers;
+    private RandomAccessFile file;
+    // the next batch starts here
+    private long end;
+    private SortedMap<Long, RecordLocation> index = new TreeMap<>();
+    private List<String> managerNames = new ArrayList<>();
+    @Nullable
+    private RecordLocation namesLocation;
+    private long liveBytes;
+    private long deadBytes;
+    // the records of managers that aren't installed. They count as dead
+    private long uninstalledBytes;
+    // the index batch and the trailer at the end of the file. The next write makes them dead
+    private long closingBytes;
+    private boolean needsIndex;
+    private boolean needsFlush;
+    private volatile boolean closed;
+
+    private PalettizedFile(Path path, boolean hasSections, Set<String> installedManagers) throws IOException {
+        this.path = path;
+        this.hasSections = hasSections;
+        this.installedManagers = installedManagers;
+        this.file = new RandomAccessFile(path.toFile(), "rw");
+    }
+
+    /**
+     * Opens the file, or creates the file when it doesn't exist.
+     *
+     * @param hasSections       whether each record of the file is of one section, or of a whole column
+     * @param installedManagers the names of the installed ChunkAPI managers
+     * @throws IOException if the file is of another version, or isn't a Palettized file
+     */
+    public static PalettizedFile open(Path path, boolean hasSections, Set<String> installedManagers)
+        throws IOException {
+        PalettizedFile palettizedFile = new PalettizedFile(path, hasSections, installedManagers);
+        boolean isLoaded = false;
+        try {
+            palettizedFile.load();
+            isLoaded = true;
+        } finally {
+            if (!isLoaded) {
+                palettizedFile.file.close();
+            }
+        }
+        return palettizedFile;
+    }
+
+    private void load() throws IOException {
+        end = file.length();
+        // a crash can leave a new file without a whole header
+        if (end < PalettizedFileFormat.HEADER_BYTES) {
+            writeHeader();
+            end = PalettizedFileFormat.HEADER_BYTES;
+            return;
+        }
+        ByteBuffer header = readAt(0, PalettizedFileFormat.HEADER_BYTES);
+        boolean validMagic = header.getInt() == PalettizedFileFormat.MAGIC;
+        int version = header.getInt();
+        if (validMagic && version != PalettizedBlockManager.SAVE_VERSION) {
+            throw new IOException(
+                "Palettized file " + path
+                    + " of version "
+                    + version
+                    + " (expected "
+                    + PalettizedBlockManager.SAVE_VERSION
+                    + ")");
+        }
+        if (!validMagic || !loadIndex()) {
+            scanBatches();
+        }
+        if (!validMagic) {
+            if (index.isEmpty() && header.getLong(0) == 0) {
+                // after a power loss, a new file can have its length and only zeros
+                file.setLength(PalettizedFileFormat.HEADER_BYTES);
+                end = PalettizedFileFormat.HEADER_BYTES;
+                deadBytes = 0;
+            } else if (index.isEmpty()) {
+                throw new IOException(path + " has no batch of records (expected a Palettized file)");
+            }
+            writeHeader();
+        }
+        nameUnknownManagers();
+        for (Map.Entry<Long, RecordLocation> record : index.entrySet()) {
+            int size = record.getValue()
+                .size();
+            if (isInstalled(record.getKey())) {
+                liveBytes += size;
+            } else {
+                uninstalledBytes += size;
+            }
+        }
+        liveBytes += namesLocation != null ? namesLocation.size() : 0;
+    }
+
+    private void writeHeader() throws IOException {
+        file.seek(0);
+        file.write(PalettizedFileFormat.encodeHeader(PalettizedBlockManager.SAVE_VERSION));
+    }
+
+    private ByteBuffer readAt(long position, int length) throws IOException {
+        byte[] bytes = new byte[length];
+        file.seek(position);
+        file.readFully(bytes);
+        return ByteBuffer.wrap(bytes);
+    }
+
+    /** Returns false when the file doesn't end in a trailer that points at a whole index. */
+    private boolean loadIndex() throws IOException {
+        long trailerStart = end - PalettizedFileFormat.TRAILER_BYTES;
+        if (trailerStart < PalettizedFileFormat.HEADER_BYTES) {
+            return false;
+        }
+        ByteBuffer trailer = readAt(trailerStart, PalettizedFileFormat.TRAILER_BYTES);
+        if (trailer.getInt() != PalettizedFileFormat.TRAILER_MARKER) {
+            return false;
+        }
+        long indexStart = Integer.toUnsignedLong(trailer.getInt());
+        Batch batch = readBatch(indexStart);
+        if (batch == null || batch.end() != trailerStart) {
+            return false;
+        }
+        SortedMap<Long, RecordLocation> loaded = new TreeMap<>();
+        try {
+            RecordLocation names = PalettizedFileFormat
+                .decodeIndex(readPayload(batch.start + PalettizedFileFormat.BATCH_HEADER_BYTES), loaded);
+            managerNames = names != null ? PalettizedFileFormat.decodeNames(readPayload(names.start()))
+                : new ArrayList<>();
+            namesLocation = names;
+        } catch (IOException | BufferUnderflowException exception) {
+            Palettized.LOG.warn("file.index.damaged file={}", path, exception);
+            return false;
+        }
+        index = loaded;
+        deadBytes = trailer.getLong();
+        closingBytes = end - indexStart;
+        return true;
+    }
+
+    private byte[] readPayload(long recordStart) throws IOException {
+        ByteBuffer header = readAt(recordStart, PalettizedFileFormat.RECORD_HEADER_BYTES);
+        RecordHeader record = RecordHeader.read(header);
+        long frameStart = recordStart + PalettizedFileFormat.RECORD_HEADER_BYTES;
+        if (record.storedLength() < 0 || frameStart + record.storedLength() > end) {
+            throw new IOException("Record of " + record.storedLength() + " bytes at " + recordStart + " past the end");
+        }
+        byte[] frame = readAt(frameStart, record.storedLength()).array();
+        return StoredRecord.decompress(frame, record.rawLength(), record.hash());
+    }
+
+    /** Builds the index from the batches. A batch that isn't whole, or doesn't match its hash, is skipped. */
+    private void scanBatches() throws IOException {
+        index = new TreeMap<>();
+        managerNames = new ArrayList<>();
+        namesLocation = null;
+        deadBytes = 0;
+        closingBytes = 0;
+        needsIndex = true;
+        long skippedBytes = 0;
+        long position = PalettizedFileFormat.HEADER_BYTES;
+        while (position < end) {
+            Batch batch = readBatch(position);
+            if (batch != null) {
+                applyBatch(batch);
+                position = batch.end();
+            } else {
+                long next = findMarker(position + 1);
+                skippedBytes += next - position;
+                position = next;
+            }
+        }
+        deadBytes += skippedBytes;
+        Palettized.LOG.info("file.scanned file={} records={} skippedBytes={}", path, index.size(), skippedBytes);
+    }
+
+    /** Returns null when the file doesn't have a whole batch at {@code start} that matches its hash. */
+    @Nullable
+    private Batch readBatch(long start) throws IOException {
+        long recordsStart = start + PalettizedFileFormat.BATCH_HEADER_BYTES;
+        if (start < PalettizedFileFormat.HEADER_BYTES || recordsStart > end) {
+            return null;
+        }
+        ByteBuffer header = readAt(start, PalettizedFileFormat.BATCH_HEADER_BYTES);
+        int marker = header.getInt();
+        int length = header.getInt();
+        long hash = header.getLong();
+        if (marker != PalettizedFileFormat.BATCH_MARKER || length < 0 || recordsStart + length > end) {
+            return null;
+        }
+        byte[] records = readAt(recordsStart, length).array();
+        return PalettizedFileFormat.hash(records) == hash ? new Batch(start, records) : null;
+    }
+
+    private long findMarker(long from) throws IOException {
+        final int WINDOW_BYTES = 1 << 16;
+        for (long start = from; start + Integer.BYTES <= end; start += WINDOW_BYTES - Integer.BYTES + 1) {
+            ByteBuffer window = readAt(start, (int) Math.min(WINDOW_BYTES, end - start));
+            for (int i = 0; i + Integer.BYTES <= window.limit(); i++) {
+                if (window.getInt(i) == PalettizedFileFormat.BATCH_MARKER) {
+                    return start + i;
+                }
+            }
+        }
+        return end;
+    }
+
+    private void applyBatch(Batch batch) throws IOException {
+        ByteBuffer records = ByteBuffer.wrap(batch.records);
+        while (records.hasRemaining()) {
+            long start = batch.start + PalettizedFileFormat.BATCH_HEADER_BYTES + records.position();
+            RecordHeader header = RecordHeader.read(records);
+            records.position(records.position() + header.storedLength());
+            int size = PalettizedFileFormat.RECORD_HEADER_BYTES + header.storedLength();
+            RecordLocation location = new RecordLocation(start, size, header.hash());
+            long orderKey = PalettizedFileFormat.toOrderKey(header.type(), header.key());
+            if (header.type() == RecordType.INDEX) {
+                deadBytes += size;
+            } else if (header.type() == RecordType.MANAGER_NAMES) {
+                deadBytes += namesLocation != null ? namesLocation.size() : 0;
+                namesLocation = location;
+                managerNames = PalettizedFileFormat.decodeNames(readPayload(start));
+            } else if (header.rawLength() == 0) {
+                deadBytes += size + getSize(index.remove(orderKey));
+            } else {
+                deadBytes += getSize(index.put(orderKey, location));
+            }
+        }
+    }
+
+    // a record has its manager as a position in the list of names. A scan can skip the batch that has the newest
+    // list, so a record can have a position past the end of the list. Such a manager gets an empty name. Its records
+    // are dead, and a new manager doesn't get its position
+    private void nameUnknownManagers() {
+        for (long orderKey : index.keySet()) {
+            if (PalettizedFileFormat.getTypeCode(orderKey) == RecordType.MANAGER_DATA.getCode()) {
+                while (managerNames.size() <= PalettizedFileFormat.getManager(orderKey)) {
+                    managerNames.add("");
+                }
+            }
+        }
+    }
+
+    private static int getSize(@Nullable RecordLocation location) {
+        return location != null ? location.size() : 0;
+    }
+
+    private boolean isInstalled(long orderKey) {
+        return PalettizedFileFormat.getTypeCode(orderKey) != RecordType.MANAGER_DATA.getCode()
+            || installedManagers.contains(managerNames.get(PalettizedFileFormat.getManager(orderKey)));
+    }
+
+    /** Returns whether the file has the {@link RecordType#COLUMN} record of the column at {@code x, z} in the file. */
+    public synchronized boolean hasColumn(int x, int z) {
+        return index.containsKey(
+            PalettizedFileFormat.packOrderKey(PalettizedFileFormat.packColumn(x, z), RecordType.COLUMN, 0, 0));
+    }
+
+    /** Returns the records of the column at {@code x, z} in the file, without those of uninstalled managers. */
+    public synchronized List<StoredRecord> read(int x, int z) throws IOException {
+        List<Map.Entry<Long, RecordLocation>> records = new ArrayList<>();
+        for (Map.Entry<Long, RecordLocation> record : PalettizedFileFormat
+            .selectColumn(index, PalettizedFileFormat.packColumn(x, z))
+            .entrySet()) {
+            if (isInstalled(record.getKey())) {
+                records.add(record);
+            }
+        }
+        records.sort(
+            Comparator.comparingLong(
+                record -> record.getValue()
+                    .start()));
+        List<StoredRecord> read = new ArrayList<>();
+        int first = 0;
+        while (first < records.size()) {
+            // records next to each other are one read
+            int last = first;
+            while (last + 1 < records.size() && records.get(last)
+                .getValue()
+                .end()
+                == records.get(last + 1)
+                    .getValue()
+                    .start()) {
+                last++;
+            }
+            long start = records.get(first)
+                .getValue()
+                .start();
+            long runEnd = records.get(last)
+                .getValue()
+                .end();
+            ByteBuffer run = readAt(start, Math.toIntExact(runEnd - start));
+            for (Map.Entry<Long, RecordLocation> record : records.subList(first, last + 1)) {
+                int rawLength = run.getInt(run.position() + PalettizedFileFormat.RAW_LENGTH_OFFSET);
+                run.position(run.position() + PalettizedFileFormat.RECORD_HEADER_BYTES);
+                byte[] frame = new byte[record.getValue()
+                    .size() - PalettizedFileFormat.RECORD_HEADER_BYTES];
+                run.get(frame);
+                read.add(
+                    new StoredRecord(
+                        toRecordKey(record.getKey()),
+                        new StoredRecord.ZstdFrame(frame, rawLength),
+                        record.getValue()
+                            .hash()));
+            }
+            first = last + 1;
+        }
+        return read;
+    }
+
+    private RecordKey toRecordKey(long orderKey) throws IOException {
+        RecordType type = RecordType.findByCode(PalettizedFileFormat.getTypeCode(orderKey));
+        String manager = type == RecordType.MANAGER_DATA ? managerNames.get(PalettizedFileFormat.getManager(orderKey))
+            : null;
+        int sectionY = hasSections ? PalettizedFileFormat.getSectionY(orderKey) : RecordKey.WHOLE_COLUMN;
+        return new RecordKey(type, manager, sectionY);
+    }
+
+    /**
+     * Appends one batch with the payloads that differ from the column's current records. A current record whose key
+     * matches {@code replaced} and has no payload in {@code payloads} is deleted, except a record of an uninstalled
+     * manager. When nothing changed, the file stays as it is.
+     *
+     * @throws IllegalArgumentException if a payload is of a section in a file of whole columns, or the reverse
+     */
+    public synchronized void write(int x, int z, Map<RecordKey, byte[]> payloads, Predicate<RecordKey> replaced)
+        throws IOException {
+        int column = PalettizedFileFormat.packColumn(x, z);
+        BatchWriter batch = new BatchWriter(end);
+        List<String> names = addManagerNames(payloads.keySet());
+        if (names.size() > managerNames.size()) {
+            batch.addNames(PalettizedFileFormat.encodeNames(names));
+        }
+        for (Map.Entry<RecordKey, byte[]> payload : payloads.entrySet()) {
+            RecordKey key = payload.getKey();
+            if (key.isWholeColumn() == hasSections) {
+                String expected = hasSections ? "a section" : "a whole column";
+                throw new IllegalArgumentException(key + " in " + path + " (expected a record of " + expected + ")");
+            }
+            int manager = key.manager() != null ? names.indexOf(key.manager()) : 0;
+            int sectionY = hasSections ? key.sectionY() : 0;
+            long orderKey = PalettizedFileFormat.packOrderKey(column, key.type(), manager, sectionY);
+            long hash = PalettizedFileFormat.hash(payload.getValue());
+            RecordLocation current = index.get(orderKey);
+            if (current == null || current.hash() != hash) {
+                batch.addPayload(orderKey, payload.getValue(), hash);
+            }
+        }
+        for (long orderKey : PalettizedFileFormat.selectColumn(index, column)
+            .keySet()) {
+            RecordKey key = toRecordKey(orderKey);
+            if (isInstalled(orderKey) && replaced.test(key) && !payloads.containsKey(key)) {
+                batch.addDeletion(orderKey);
+            }
+        }
+        if (!batch.isEmpty()) {
+            append(batch, names);
+        }
+    }
+
+    private List<String> addManagerNames(Set<RecordKey> keys) throws IOException {
+        List<String> names = new ArrayList<>(managerNames);
+        for (RecordKey key : keys) {
+            if (key.manager() != null && !names.contains(key.manager())) {
+                names.add(key.manager());
+            }
+        }
+        if (names.size() > PalettizedFileFormat.MAX_MANAGERS) {
+            throw new IOException(
+                names.size() + " manager names (expected up to " + PalettizedFileFormat.MAX_MANAGERS + ")");
+        }
+        return names;
+    }
+
+    private void append(BatchWriter batch, List<String> names) throws IOException {
+        byte[] bytes = batch.toBytes();
+        if (end + bytes.length > PalettizedFileFormat.MAX_FILE_BYTES) {
+            throw new IOException("Palettized file " + path + " of " + end + " bytes is full (expected up to 4 GiB)");
+        }
+        file.seek(end);
+        file.write(bytes);
+        end += bytes.length;
+        needsIndex = true;
+        needsFlush = true;
+        deadBytes += closingBytes;
+        closingBytes = 0;
+        if (batch.getNames() != null) {
+            replaceLive(
+                namesLocation,
+                batch.getNames()
+                    .size());
+            namesLocation = batch.getNames();
+            managerNames = names;
+        }
+        for (Map.Entry<Long, RecordLocation> record : batch.getWritten()
+            .entrySet()) {
+            RecordLocation previous = index.put(record.getKey(), record.getValue());
+            replaceLive(
+                previous,
+                record.getValue()
+                    .size());
+        }
+        for (Map.Entry<Long, RecordLocation> record : batch.getDeleted()
+            .entrySet()) {
+            replaceLive(index.remove(record.getKey()), 0);
+            deadBytes += record.getValue()
+                .size();
+        }
+    }
+
+    private void replaceLive(@Nullable RecordLocation previous, int size) {
+        liveBytes += size - getSize(previous);
+        deadBytes += getSize(previous);
+    }
+
+    /** Forces the batches written so far to disk. Reads and writes don't wait for the disk. */
+    public void flush() throws IOException {
+        RandomAccessFile flushed;
+        FileDescriptor descriptor;
+        synchronized (this) {
+            if (closed || !needsFlush) {
+                return;
+            }
+            needsFlush = false;
+            flushed = file;
+            descriptor = file.getFD();
+        }
+        try {
+            descriptor.sync();
+        } catch (SyncFailedException exception) {
+            synchronized (this) {
+                // close() and compact() force the bytes to disk before they close the file
+                if (closed || file != flushed) {
+                    return;
+                }
+                needsFlush = true;
+            }
+            throw exception;
+        }
+    }
+
+    public synchronized boolean hasDeadRecords() {
+        return deadBytes + uninstalledBytes > 0;
+    }
+
+    /** Returns whether the file has more dead bytes than live bytes. */
+    public synchronized boolean isDueForCompaction() {
+        return deadBytes + uninstalledBytes > liveBytes;
+    }
+
+    public boolean isClosed() {
+        return closed;
+    }
+
+    /**
+     * Copies the live records into a new file, column by column, and replaces this file with the new file. Batches
+     * that other threads append during the copy are copied too. When the file can't be replaced, such as while another
+     * program has the file open, this file stays in use.
+     */
+    public void compact() throws IOException {
+        Snapshot snapshot;
+        synchronized (this) {
+            if (closed || !hasDeadRecords()) {
+                return;
+            }
+            snapshot = takeSnapshot();
+        }
+        Path compacted = path.resolveSibling(path.getFileName() + ".tmp");
+        try {
+            CompactedFile copy = copyLiveRecords(snapshot, compacted);
+            synchronized (this) {
+                if (!closed) {
+                    long tailDistance = copy.end() - snapshot.end();
+                    appendTail(snapshot.end(), compacted);
+                    replaceFile(compacted);
+                    useCompactedFile(snapshot, copy, tailDistance);
+                }
+            }
+        } finally {
+            Files.deleteIfExists(compacted);
+        }
+    }
+
+    private Snapshot takeSnapshot() {
+        deadBytes += closingBytes;
+        closingBytes = 0;
+        needsIndex = true;
+        SortedMap<Long, RecordLocation> live = new TreeMap<>(index);
+        live.keySet()
+            .removeIf(orderKey -> !isInstalled(orderKey));
+        return new Snapshot(live, managerNames, end, deadBytes);
+    }
+
+    private CompactedFile copyLiveRecords(Snapshot snapshot, Path compacted) throws IOException {
+        Map<Long, RecordLocation> moved = new HashMap<>();
+        RecordLocation names = null;
+        long position = PalettizedFileFormat.HEADER_BYTES;
+        try (RandomAccessFile source = new RandomAccessFile(path.toFile(), "r");
+            FileOutputStream target = new FileOutputStream(compacted.toFile())) {
+            OutputStream buffered = new BufferedOutputStream(target);
+            buffered.write(PalettizedFileFormat.encodeHeader(PalettizedBlockManager.SAVE_VERSION));
+            if (!snapshot.managerNames()
+                .isEmpty()) {
+                BatchWriter batch = new BatchWriter(position);
+                batch.addNames(PalettizedFileFormat.encodeNames(snapshot.managerNames()));
+                names = batch.getNames();
+                position += writeBatch(batch, buffered);
+            }
+            BatchWriter batch = new BatchWriter(position);
+            int column = -1;
+            for (Map.Entry<Long, RecordLocation> record : snapshot.live()
+                .entrySet()) {
+                if (PalettizedFileFormat.getColumn(record.getKey()) != column && !batch.isEmpty()) {
+                    moved.putAll(batch.getWritten());
+                    position += writeBatch(batch, buffered);
+                    batch = new BatchWriter(position);
+                }
+                column = PalettizedFileFormat.getColumn(record.getKey());
+                byte[] bytes = new byte[record.getValue()
+                    .size()];
+                source.seek(
+                    record.getValue()
+                        .start());
+                source.readFully(bytes);
+                batch.addCopy(
+                    record.getKey(),
+                    bytes,
+                    record.getValue()
+                        .hash());
+            }
+            if (!batch.isEmpty()) {
+                moved.putAll(batch.getWritten());
+                position += writeBatch(batch, buffered);
+            }
+            buffered.flush();
+            target.getFD()
+                .sync();
+        }
+        return new CompactedFile(moved, names, position);
+    }
+
+    private static int writeBatch(BatchWriter batch, OutputStream target) throws IOException {
+        byte[] bytes = batch.toBytes();
+        target.write(bytes);
+        return bytes.length;
+    }
+
+    private void appendTail(long tailStart, Path compacted) throws IOException {
+        final int BUFFER_BYTES = 1 << 16;
+        if (end == tailStart) {
+            return;
+        }
+        try (FileOutputStream target = new FileOutputStream(compacted.toFile(), true)) {
+            byte[] buffer = new byte[BUFFER_BYTES];
+            file.seek(tailStart);
+            long remaining = end - tailStart;
+            while (remaining > 0) {
+                int length = (int) Math.min(buffer.length, remaining);
+                file.readFully(buffer, 0, length);
+                target.write(buffer, 0, length);
+                remaining -= length;
+            }
+            target.getFD()
+                .sync();
+        }
+    }
+
+    private void replaceFile(Path compacted) throws IOException {
+        // Windows doesn't replace a file that is open
+        file.close();
+        try {
+            Files.move(compacted, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            reopen();
+        }
+    }
+
+    private void reopen() throws IOException {
+        try {
+            file = new RandomAccessFile(path.toFile(), "rw");
+        } catch (IOException exception) {
+            // the records are on disk. `open()` on the path finds them
+            closed = true;
+            throw exception;
+        }
+    }
+
+    private void useCompactedFile(Snapshot snapshot, CompactedFile copy, long tailDistance) {
+        SortedMap<Long, RecordLocation> moved = new TreeMap<>();
+        for (Map.Entry<Long, RecordLocation> record : index.entrySet()) {
+            RecordLocation location = record.getValue();
+            RecordLocation movedLocation = location.start() >= snapshot.end() ? location.moveBy(tailDistance)
+                : copy.records()
+                    .get(record.getKey());
+            // the copy doesn't have the records of uninstalled managers
+            if (movedLocation != null) {
+                moved.put(record.getKey(), movedLocation);
+            }
+        }
+        index = moved;
+        if (namesLocation != null) {
+            int size = namesLocation.size();
+            namesLocation = namesLocation.start() >= snapshot.end() ? namesLocation.moveBy(tailDistance) : copy.names();
+            liveBytes += namesLocation.size() - size;
+        }
+        end += tailDistance;
+        deadBytes -= snapshot.deadBytes();
+        uninstalledBytes = 0;
+        needsFlush = false;
+    }
+
+    /** Appends the index and a trailer when the file changed, and forces the file to disk. */
+    @Override
+    public synchronized void close() throws IOException {
+        if (closed) {
+            return;
+        }
+        try (RandomAccessFile closing = file) {
+            if (needsIndex) {
+                // a failed write can leave bytes past the end
+                closing.setLength(end);
+                closing.seek(end);
+                closing.write(createClosingBytes());
+                closing.getFD()
+                    .sync();
+            }
+        } finally {
+            closed = true;
+        }
+    }
+
+    private byte[] createClosingBytes() {
+        BatchWriter batch = new BatchWriter(end);
+        batch.addIndex(PalettizedFileFormat.encodeIndex(index, namesLocation));
+        byte[] indexBytes = batch.toBytes();
+        return ByteBuffer.allocate(indexBytes.length + PalettizedFileFormat.TRAILER_BYTES)
+            .put(indexBytes)
+            .putInt(PalettizedFileFormat.TRAILER_MARKER)
+            .putInt((int) end)
+            .putLong(deadBytes)
+            .array();
+    }
+
+    /** Returns the {@code x << 5 | z} of each column with a {@link RecordType#COLUMN} record. */
+    public synchronized List<Integer> listColumns() {
+        List<Integer> columns = new ArrayList<>();
+        for (int x = 0; x < PalettizedFileFormat.COLUMNS_PER_SIDE; x++) {
+            for (int z = 0; z < PalettizedFileFormat.COLUMNS_PER_SIDE; z++) {
+                if (hasColumn(x, z)) {
+                    columns.add(PalettizedFileFormat.packColumn(x, z));
+                }
+            }
+        }
+        return Collections.unmodifiableList(columns);
+    }
+
+    private static final class Batch {
+
+        final long start;
+        final byte[] records;
+
+        Batch(long start, byte[] records) {
+            this.start = start;
+            this.records = records;
+        }
+
+        long end() {
+            return start + PalettizedFileFormat.BATCH_HEADER_BYTES + records.length;
+        }
+    }
+
+    @Desugar
+    private record RecordHeader(RecordType type, int key, int storedLength, int rawLength, long hash) {
+
+        static RecordHeader read(ByteBuffer bytes) throws IOException {
+            return new RecordHeader(
+                RecordType.findByCode(bytes.get()),
+                bytes.getInt(),
+                bytes.getInt(),
+                bytes.getInt(),
+                bytes.getLong());
+        }
+    }
+
+    /** The records to copy into a compacted file, and the state of this file at that moment. */
+    @Desugar
+    private record Snapshot(SortedMap<Long, RecordLocation> live, List<String> managerNames, long end,
+        long deadBytes) {}
+
+    /** Where the records of a {@link Snapshot} are in the compacted file. */
+    @Desugar
+    private record CompactedFile(Map<Long, RecordLocation> records, @Nullable RecordLocation names, long end) {}
+}
