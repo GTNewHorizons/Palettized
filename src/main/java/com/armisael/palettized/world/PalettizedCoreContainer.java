@@ -5,6 +5,7 @@ import java.util.Map;
 
 import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.util.StatCollector;
 import net.minecraft.world.storage.SaveHandler;
 import net.minecraft.world.storage.WorldInfo;
 
@@ -12,16 +13,19 @@ import com.armisael.palettized.Palettized;
 import com.armisael.palettized.Tags;
 import com.armisael.palettized.state.SavedValueNumbers;
 import com.armisael.palettized.state.StateStorage;
+import com.falsepattern.chunk.api.DataRegistry;
 import com.google.common.eventbus.EventBus;
 
 import cpw.mods.fml.common.DummyModContainer;
 import cpw.mods.fml.common.LoadController;
 import cpw.mods.fml.common.ModMetadata;
+import cpw.mods.fml.common.StartupQuery;
 import cpw.mods.fml.common.WorldAccessContainer;
 
 /**
  * Signs level.dat after the world's conversion pass, and stores the table of {@link SavedValueNumbers} there. When a
- * world loads without the signature, {@link WorldConversion} rewrites the world before a chunk loads.
+ * world loads without the signature, {@link WorldConversion} converts the world to Palettized files before a chunk
+ * loads.
  */
 public class PalettizedCoreContainer extends DummyModContainer implements WorldAccessContainer {
 
@@ -55,14 +59,19 @@ public class PalettizedCoreContainer extends DummyModContainer implements WorldA
         if (SIGNATURE.equals(tag.getString(FORMAT_TAG))) {
             return;
         }
-        // a region file that fails to convert keeps EndlessIDs' format. The block managers read the file's chunks, and
-        // the game saves them with palettes, so a failed file doesn't keep the world unsigned
         Path saveDirectory = handler.getWorldDirectory()
             .toPath();
-        WorldConversion.convert(saveDirectory);
+        WorldConversion.PassResult result = WorldConversion
+            .convert(saveDirectory, DataRegistry.getRegisteredManagers());
+        // the game would generate the chunks of a file that isn't converted again
+        if (result.failedFiles() > 0) {
+            StartupQuery
+                .notify(StatCollector.translateToLocalFormatted("palettized.conversion.failed", result.failedFiles()));
+            StartupQuery.abort();
+        }
     }
 
-    // a new world doesn't have a level.dat to read, and the managers save the new world's sections with palettes
+    // a new world doesn't have a level.dat to read, and the game saves the new world's chunks in Palettized files
     @Override
     public NBTTagCompound getDataForWriting(SaveHandler handler, WorldInfo info) {
         NBTTagCompound tag = new NBTTagCompound();
