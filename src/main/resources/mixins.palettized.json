@@ -1,7 +1,7 @@
 {
   "required": true,
   "minVersion": "0.8.5",
-  "package": "com.gtnewhorizons.palettized.mixins",
+  "package": "com.armisael.palettized.mixins",
   "refmap": "mixins.palettized.refmap.json",
   "target": "@env(DEFAULT)",
   "compatibilityLevel": "JAVA_8"

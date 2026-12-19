@@ -1,0 +1,139 @@
+package com.armisael.palettized.section;
+
+import java.nio.ByteBuffer;
+
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
+
+import com.armisael.palettized.Palettized;
+import com.armisael.palettized.state.StateStorage;
+import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
+import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
+import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArrayCodec;
+
+/**
+ * Reads and writes the state palette of a section in Palettized's saves and packets, through
+ * {@link PalettizedArrayCodec} with {@link StateCodec} as the value codec. A section tag holds the codec's int array as
+ * {@link #TAG}.
+ */
+public final class PalettizedFormat {
+
+    public static final String TAG = "Palettized";
+    // a palette value takes a 4-byte block ID VarInt, a 3-byte metadata VarInt, and a 5-byte VarInt of the saved values
+    public static final int MAX_SECTION_PACKET_BYTES = PalettizedArrayCodec
+        .countMaxPacketBytes(PalettizedSection.SIZE, 4 + 3 + 5);
+
+    private PalettizedFormat() {}
+
+    public static boolean hasPalette(NBTTagCompound sectionTag) {
+        return sectionTag.hasKey(TAG);
+    }
+
+    public static void writeNbt(ExtendedBlockStorage section, NBTTagCompound sectionTag) {
+        PalettizedSection palettized = (PalettizedSection) section;
+        palettized.palettized$narrowChangedStates();
+        sectionTag.setIntArray(
+            TAG,
+            PalettizedArrayCodec.writeInts(palettized.palettized$getStates(), RuntimeStates.INSTANCE));
+    }
+
+    /** Reads the palette of a section. A damaged tag leaves the section's blocks as air, and logs the section. */
+    public static void readNbt(Chunk chunk, ExtendedBlockStorage section, NBTTagCompound sectionTag) {
+        try {
+            PalettizedArray<BlockState> states = PalettizedArrayCodec.readInts(
+                sectionTag.getIntArray(TAG),
+                PalettizedSection.SIZE,
+                RuntimeStates.INSTANCE,
+                StateStorage::getStateById);
+            ((PalettizedSection) section).palettized$setStates(states);
+        } catch (IllegalArgumentException exception) {
+            Palettized.LOG.error(
+                "section.damaged chunkX={} chunkZ={} sectionY={}",
+                chunk.xPosition,
+                chunk.zPosition,
+                section.getYLocation() >> 4,
+                exception);
+        }
+    }
+
+    /** Rewrites a section tag in EndlessIDs' format into a palette. The section's other tags stay as they are. */
+    public static void convertEndlessIdsNbt(NBTTagCompound sectionTag) {
+        int[] values = new int[PalettizedSection.SIZE];
+        int[] metadata = new int[PalettizedSection.SIZE];
+        EndlessIdsFormat.BLOCK_IDS.readValues(sectionTag, values);
+        EndlessIdsFormat.METADATA.readValues(sectionTag, metadata);
+        LocalStates states = new LocalStates();
+        for (int i = 0; i < values.length; i++) {
+            values[i] = states.getValue(values[i], metadata[i]);
+        }
+        EndlessIdsFormat.BLOCK_IDS.removeNbt(sectionTag);
+        EndlessIdsFormat.METADATA.removeNbt(sectionTag);
+        sectionTag.setIntArray(TAG, PalettizedArrayCodec.writeInts(PalettizedArray.copyOf(values, null), states));
+    }
+
+    /** @throws IllegalArgumentException if the tag is damaged */
+    public static int[] readBlockIds(NBTTagCompound sectionTag) {
+        int[] blockIds = new int[PalettizedSection.SIZE];
+        LocalStates states = readLocalStates(sectionTag, blockIds);
+        for (int i = 0; i < blockIds.length; i++) {
+            blockIds[i] = states.getBlockId(blockIds[i]);
+        }
+        return blockIds;
+    }
+
+    /** @throws IllegalArgumentException if the tag is damaged */
+    public static int[] readMetadata(NBTTagCompound sectionTag) {
+        int[] metadata = new int[PalettizedSection.SIZE];
+        LocalStates states = readLocalStates(sectionTag, metadata);
+        for (int i = 0; i < metadata.length; i++) {
+            metadata[i] = states.getMetadata(metadata[i]);
+        }
+        return metadata;
+    }
+
+    /** Overwrites {@code values} with the {@link LocalStates} value of each entry, and returns those states. */
+    private static LocalStates readLocalStates(NBTTagCompound sectionTag, int[] values) {
+        LocalStates states = new LocalStates();
+        // an index past the palette reads as the value 0. Air gets the value 0 first
+        states.getValue(0, 0);
+        PalettizedArrayCodec.readInts(sectionTag.getIntArray(TAG), PalettizedSection.SIZE, states, null)
+            .copyValues(values);
+        return states;
+    }
+
+    public static void copySection(ExtendedBlockStorage from, ExtendedBlockStorage to) {
+        PalettizedArray<BlockState> states = ((PalettizedSection) from).palettized$getStates()
+            .copy();
+        ((PalettizedSection) to).palettized$setStates(states);
+    }
+
+    public static void writeChunkPacket(Chunk chunk, int sectionMask, ByteBuffer buffer) {
+        ExtendedBlockStorage[] sections = chunk.getBlockStorageArray();
+        for (int i = 0; i < sections.length; i++) {
+            if ((sectionMask & 1 << i) != 0 && sections[i] != null) {
+                writeSectionPacket(sections[i], buffer);
+            }
+        }
+    }
+
+    public static void readChunkPacket(Chunk chunk, int sectionMask, ByteBuffer buffer) {
+        ExtendedBlockStorage[] sections = chunk.getBlockStorageArray();
+        for (int i = 0; i < sections.length; i++) {
+            if ((sectionMask & 1 << i) != 0 && sections[i] != null) {
+                readSectionPacket(sections[i], buffer);
+            }
+        }
+    }
+
+    public static void writeSectionPacket(ExtendedBlockStorage section, ByteBuffer buffer) {
+        PalettizedArrayCodec
+            .writePacket(((PalettizedSection) section).palettized$getStates(), PacketStates.INSTANCE, buffer);
+    }
+
+    public static void readSectionPacket(ExtendedBlockStorage section, ByteBuffer buffer) {
+        PalettizedArray<BlockState> states = PalettizedArrayCodec
+            .readPacket(buffer, PalettizedSection.SIZE, PacketStates.INSTANCE, StateStorage::getStateById);
+        ((PalettizedSection) section).palettized$setStates(states);
+    }
+}
