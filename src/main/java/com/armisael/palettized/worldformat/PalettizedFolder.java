@@ -1,0 +1,373 @@
+package com.armisael.palettized.worldformat;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+import javax.annotation.Nullable;
+
+import net.minecraft.world.ChunkCoordIntPair;
+
+import com.armisael.palettized.Palettized;
+import com.github.bsideup.jabel.Desugar;
+
+/**
+ * The region files and zone files of one dimension. A region file {@code r.<x>.<z>.palettized} has the records of whole
+ * columns, and a zone file {@code z.<x>.<y>.<z>.palettized} has the records of sections. The sections of a chunk are in
+ * the zone at height 0. A chunk is saved when its region file has the {@link RecordKey#COLUMN} record. A file is opened
+ * on its first use. {@link #finishSave} closes a file that isn't used for {@link #MAX_IDLE_SAVES} saves, and
+ * {@link #close} closes every file.
+ *
+ * <p>
+ * Any thread may call these methods. Chunk coordinates are those of the world.
+ */
+public final class PalettizedFolder {
+
+    private static final int MAX_IDLE_SAVES = 8;
+    private static final int IN_FILE_MASK = PalettizedFileFormat.COLUMNS_PER_SIDE - 1;
+
+    private final Path folder;
+    private final Set<String> installedManagers;
+    private final Map<FilePosition, OpenFile> files = new HashMap<>();
+    // a lookup in a file that doesn't exist would ask the file system each time
+    private final Set<FilePosition> missingFiles = ConcurrentHashMap.newKeySet();
+    private int saves;
+
+    /**
+     * @param folder            the {@code region} folder of the dimension. The first write creates the folder
+     * @param installedManagers the names of the installed ChunkAPI managers
+     */
+    public PalettizedFolder(Path folder, Set<String> installedManagers) {
+        this.folder = folder;
+        this.installedManagers = installedManagers;
+    }
+
+    /** Returns whether a chunk is saved at the position. */
+    public boolean hasChunk(int chunkX, int chunkZ) throws IOException {
+        return runOnFile(
+            FilePosition.ofRegion(chunkX, chunkZ),
+            false,
+            false,
+            region -> region.hasColumn(chunkX & IN_FILE_MASK, chunkZ & IN_FILE_MASK));
+    }
+
+    /**
+     * Returns the records of the chunk's column and of its sections in the zone at height 0, or an empty list when no
+     * chunk is saved at the position.
+     */
+    public List<StoredRecord> read(int chunkX, int chunkZ) throws IOException {
+        // the lock of the region file keeps a write of the chunk from running between the two reads
+        return runOnFile(FilePosition.ofRegion(chunkX, chunkZ), false, Collections.emptyList(), region -> {
+            int x = chunkX & IN_FILE_MASK;
+            int z = chunkZ & IN_FILE_MASK;
+            if (!region.hasColumn(x, z)) {
+                return Collections.emptyList();
+            }
+            List<StoredRecord> records = new ArrayList<>(region.read(x, z));
+            records.addAll(
+                runOnFile(
+                    FilePosition.ofZone(chunkX, 0, chunkZ),
+                    false,
+                    Collections.emptyList(),
+                    zone -> zone.read(x, z)));
+            return records;
+        });
+    }
+
+    /**
+     * Writes the records of a chunk as {@link PalettizedFile#write} does. The records of the sections go to the zone at
+     * height 0, and then the records of the whole column go to the region file. A chunk whose save stops between the
+     * two has its earlier column, or isn't saved. {@link #read} returns the records of one write.
+     */
+    public void write(int chunkX, int chunkZ, Map<RecordKey, byte[]> payloads, Predicate<RecordKey> replaced)
+        throws IOException {
+        int x = chunkX & IN_FILE_MASK;
+        int z = chunkZ & IN_FILE_MASK;
+        boolean hasSections = !payloads.keySet()
+            .stream()
+            .allMatch(RecordKey::isWholeColumn);
+        runOnFile(FilePosition.ofRegion(chunkX, chunkZ), true, null, region -> {
+            // a chunk without section records doesn't create the zone file
+            runOnFile(FilePosition.ofZone(chunkX, 0, chunkZ), hasSections, null, zone -> {
+                writeSections(zone, x, z, payloads, replaced);
+                return null;
+            });
+            writeColumn(region, x, z, payloads, replaced);
+            return null;
+        });
+    }
+
+    /** Writes the payloads and the deletions of whole-column records to a region file at {@code x, z} in the file. */
+    public static void writeColumn(PalettizedFile region, int x, int z, Map<RecordKey, byte[]> payloads,
+        Predicate<RecordKey> replaced) throws IOException {
+        region.write(x, z, selectPayloads(payloads, true), key -> key.isWholeColumn() && replaced.test(key));
+    }
+
+    /** Writes the payloads and the deletions of section records to a zone file at {@code x, z} in the file. */
+    public static void writeSections(PalettizedFile zone, int x, int z, Map<RecordKey, byte[]> payloads,
+        Predicate<RecordKey> replaced) throws IOException {
+        zone.write(x, z, selectPayloads(payloads, false), key -> !key.isWholeColumn() && replaced.test(key));
+    }
+
+    private static Map<RecordKey, byte[]> selectPayloads(Map<RecordKey, byte[]> payloads, boolean isWholeColumn) {
+        Map<RecordKey, byte[]> selected = new LinkedHashMap<>();
+        for (Map.Entry<RecordKey, byte[]> payload : payloads.entrySet()) {
+            if (payload.getKey()
+                .isWholeColumn() == isWholeColumn) {
+                selected.put(payload.getKey(), payload.getValue());
+            }
+        }
+        return selected;
+    }
+
+    private <T> T runOnFile(FilePosition position, boolean create, @Nullable T absent, FileAction<T> action)
+        throws IOException {
+        while (true) {
+            PalettizedFile file = openFile(position, create);
+            if (file == null) {
+                return absent;
+            }
+            synchronized (file) {
+                // another thread can close the file between the two locks
+                if (!file.isClosed()) {
+                    return action.run(file);
+                }
+            }
+        }
+    }
+
+    @Nullable
+    private synchronized PalettizedFile openFile(FilePosition position, boolean create) throws IOException {
+        OpenFile open = files.get(position);
+        if (open == null || open.file.isClosed()) {
+            Path path = folder.resolve(position.toFileName());
+            if (create) {
+                Files.createDirectories(folder);
+                missingFiles.remove(position);
+            } else if (missingFiles.contains(position)) {
+                return null;
+            } else if (!Files.exists(path)) {
+                missingFiles.add(position);
+                return null;
+            }
+            open = new OpenFile(PalettizedFile.open(path, !position.isRegion(), installedManagers));
+            files.put(position, open);
+        }
+        open.lastUsedSave = saves;
+        return open.file;
+    }
+
+    /**
+     * Forces the changed files to disk after a save of the world, compacts one file that is due, and closes the files
+     * that are no longer in use. A file that fails is logged, and stays in use.
+     */
+    public void finishSave() {
+        List<OpenFile> open = copyOpenFiles();
+        for (OpenFile opened : open) {
+            run(opened, "flush", PalettizedFile::flush);
+        }
+        // a file that couldn't be replaced waits until the other due files had their turn
+        open.stream()
+            .filter(opened -> opened.file.isDueForCompaction())
+            .min(Comparator.comparingInt(opened -> opened.lastCompactedSave))
+            .ifPresent(this::compact);
+        int finishedSaves;
+        synchronized (this) {
+            finishedSaves = ++saves;
+        }
+        for (OpenFile opened : open) {
+            if (finishedSaves - opened.lastUsedSave > MAX_IDLE_SAVES) {
+                closeFile(opened);
+            }
+        }
+    }
+
+    /** Compacts every open file that has dead records, and closes every open file. A later use opens a file again. */
+    public void close() {
+        // a new world can have the folder of a deleted world
+        missingFiles.clear();
+        for (OpenFile opened : copyOpenFiles()) {
+            if (opened.file.hasDeadRecords()) {
+                compact(opened);
+            }
+            closeFile(opened);
+        }
+    }
+
+    private synchronized List<OpenFile> copyOpenFiles() {
+        return new ArrayList<>(files.values());
+    }
+
+    private void compact(OpenFile opened) {
+        synchronized (this) {
+            opened.lastCompactedSave = saves;
+        }
+        run(opened, "compact", PalettizedFile::compact);
+    }
+
+    private void closeFile(OpenFile opened) {
+        run(opened, "close", PalettizedFile::close);
+        synchronized (this) {
+            files.values()
+                .remove(opened);
+        }
+    }
+
+    private void run(OpenFile opened, String operation, FileOperation action) {
+        try {
+            action.run(opened.file);
+        } catch (IOException exception) {
+            Palettized.LOG.error("folder.{}.failed folder={}", operation, folder, exception);
+        }
+    }
+
+    /** Returns the position of each saved chunk of the dimension. */
+    public List<ChunkCoordIntPair> listChunks() throws IOException {
+        List<ChunkCoordIntPair> chunks = new ArrayList<>();
+        for (FilePosition position : listFiles()) {
+            if (position.isRegion()) {
+                chunks.addAll(listColumns(position));
+            }
+        }
+        return chunks;
+    }
+
+    private List<FilePosition> listFiles() throws IOException {
+        if (!Files.isDirectory(folder)) {
+            return Collections.emptyList();
+        }
+        try (Stream<Path> paths = Files.list(folder)) {
+            return paths.map(
+                path -> FilePosition.parse(
+                    path.getFileName()
+                        .toString()))
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+        }
+    }
+
+    private List<ChunkCoordIntPair> listColumns(FilePosition position) throws IOException {
+        int firstX = position.x() << PalettizedFileFormat.SIDE_BITS;
+        int firstZ = position.z() << PalettizedFileFormat.SIDE_BITS;
+        // a file that the listing opened is closed again
+        OpenFile open = findOpenFile(position);
+        List<Integer> columns = runOnFile(position, false, Collections.emptyList(), PalettizedFile::listColumns);
+        OpenFile opened = findOpenFile(position);
+        if (open == null && opened != null) {
+            closeFile(opened);
+        }
+
+        List<ChunkCoordIntPair> chunks = new ArrayList<>();
+        for (int column : columns) {
+            chunks.add(
+                new ChunkCoordIntPair(
+                    firstX + PalettizedFileFormat.getColumnX(column),
+                    firstZ + PalettizedFileFormat.getColumnZ(column)));
+        }
+        return chunks;
+    }
+
+    @Nullable
+    private synchronized OpenFile findOpenFile(FilePosition position) {
+        return files.get(position);
+    }
+
+    private interface FileAction<T> {
+
+        T run(PalettizedFile file) throws IOException;
+    }
+
+    private interface FileOperation {
+
+        void run(PalettizedFile file) throws IOException;
+    }
+
+    /** An open file with the number of finished saves at its last use and its last compaction. */
+    private static final class OpenFile {
+
+        final PalettizedFile file;
+        volatile int lastUsedSave;
+        volatile int lastCompactedSave = -1;
+
+        OpenFile(PalettizedFile file) {
+            this.file = file;
+        }
+    }
+
+    /**
+     * The position of a region file, in regions of 32 by 32 chunks, or of a zone file, in zones of 32 chunks by 32
+     * sections by 32 chunks. A region has a {@code y} of 0.
+     */
+    @Desugar
+    public record FilePosition(boolean isRegion, int x, int y, int z) {
+
+        private static final String EXTENSION = ".palettized";
+        // matches:
+        // `z.0.0.0.palettized`
+        // `z.-3.0.12.palettized`
+        // rejects:
+        // `z.0.0.0.palettized.tmp`
+        private static final Pattern ZONE_NAME = Pattern
+            .compile("z\\.(-?\\d+)\\.(-?\\d+)\\.(-?\\d+)" + Pattern.quote(EXTENSION));
+        // matches:
+        // `r.0.0.palettized`
+        // `r.-3.12.palettized`
+        // rejects:
+        // `r.0.0.mca`
+        private static final Pattern REGION_NAME = Pattern
+            .compile("r\\.(-?\\d+)\\.(-?\\d+)" + Pattern.quote(EXTENSION));
+
+        /** Returns the region of a chunk. */
+        public static FilePosition ofRegion(int chunkX, int chunkZ) {
+            return new FilePosition(
+                true,
+                chunkX >> PalettizedFileFormat.SIDE_BITS,
+                0,
+                chunkZ >> PalettizedFileFormat.SIDE_BITS);
+        }
+
+        /** Returns the zone at {@code zoneY} of a chunk. */
+        public static FilePosition ofZone(int chunkX, int zoneY, int chunkZ) {
+            return new FilePosition(
+                false,
+                chunkX >> PalettizedFileFormat.SIDE_BITS,
+                zoneY,
+                chunkZ >> PalettizedFileFormat.SIDE_BITS);
+        }
+
+        @Nullable
+        static FilePosition parse(String fileName) {
+            Matcher zone = ZONE_NAME.matcher(fileName);
+            if (zone.matches()) {
+                return new FilePosition(
+                    false,
+                    Integer.parseInt(zone.group(1)),
+                    Integer.parseInt(zone.group(2)),
+                    Integer.parseInt(zone.group(3)));
+            }
+            Matcher region = REGION_NAME.matcher(fileName);
+            return region.matches()
+                ? new FilePosition(true, Integer.parseInt(region.group(1)), 0, Integer.parseInt(region.group(2)))
+                : null;
+        }
+
+        public String toFileName() {
+            return (isRegion ? "r." + x + "." + z : "z." + x + "." + y + "." + z) + EXTENSION;
+        }
+    }
+}
