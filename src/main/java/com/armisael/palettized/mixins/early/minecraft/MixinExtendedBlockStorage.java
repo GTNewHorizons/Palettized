@@ -19,6 +19,7 @@ import com.armisael.palettized.section.EndlessIdsFormat;
 import com.armisael.palettized.section.LightLayer;
 import com.armisael.palettized.section.PalettizedSection;
 import com.armisael.palettized.section.SectionLight;
+import com.armisael.palettized.section.Terrain;
 import com.armisael.palettized.state.StateStorage;
 import com.falsepattern.endlessids.Hooks;
 import com.falsepattern.endlessids.mixin.helpers.SubChunkBlockHook;
@@ -63,6 +64,9 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     // true after a change to detect which chunks to try narrowing
     @Unique
     private boolean palettized$changed;
+    // true while a save can read the array of the states. The next write replaces the array with a copy first
+    @Unique
+    private boolean palettized$statesShared;
     // each light layer is an array, or one value while the array is null. A reader reads the array first, and a
     // narrowing stores the value before it drops the array
     @Unique
@@ -73,6 +77,17 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     private volatile NibbleArray palettized$skyLightArray;
     @Unique
     private volatile int palettized$skyLight;
+    // true while a save can read the array of the layer
+    @Unique
+    private boolean palettized$blockLightShared;
+    @Unique
+    private boolean palettized$skyLightShared;
+    // true while other code can have the array of the layer. A write of that code can't replace the array with a copy
+    // first, so a save gets a copy
+    @Unique
+    private boolean palettized$blockLightExposed;
+    @Unique
+    private boolean palettized$skyLightExposed;
 
     @Inject(method = "<init>(IZ)V", at = @At("RETURN"))
     private void palettized$replaceArrays(CallbackInfo ci) {
@@ -91,19 +106,87 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     }
 
     @Override
-    public void palettized$narrowLight() {
+    public Terrain<BlockState> palettized$takeSnapshot() {
+        palettized$narrowStates();
+        palettized$narrowLight();
+        palettized$statesShared = palettized$states != palettized$AIR;
+        byte[] blockLight = palettized$getLightBytes(LightLayer.BLOCK);
+        if (palettized$blockLightExposed) {
+            blockLight = blockLight.clone();
+        } else {
+            palettized$blockLightShared = palettized$blockLightArray != null;
+        }
+        byte[] skyLight = palettized$getLightBytes(LightLayer.SKY);
+        if (palettized$skyLightExposed && skyLight != null) {
+            skyLight = skyLight.clone();
+        } else {
+            palettized$skyLightShared = palettized$skyLightArray != null;
+        }
+        return new Terrain<>(palettized$states, blockLight, skyLight);
+    }
+
+    // drops the array of each light layer whose entries all have one value
+    @Unique
+    private void palettized$narrowLight() {
         NibbleArray blockLightArray = palettized$blockLightArray;
         int blockLight = blockLightArray != null ? SectionLight.findSingleValue(blockLightArray.data) : -1;
         if (blockLight >= 0) {
             palettized$blockLight = blockLight;
-            palettized$blockLightArray = null;
+            palettized$storeBlockLightArray(null);
         }
         NibbleArray skyLightArray = palettized$skyLightArray;
         int skyLight = skyLightArray != null ? SectionLight.findSingleValue(skyLightArray.data) : -1;
         if (skyLight >= 0) {
             palettized$skyLight = skyLight;
-            palettized$skyLightArray = null;
+            palettized$storeSkyLightArray(null);
         }
+    }
+
+    @Unique
+    private void palettized$storeBlockLightArray(@Nullable NibbleArray array) {
+        palettized$blockLightArray = array;
+        palettized$blockLightShared = false;
+        palettized$blockLightExposed = false;
+    }
+
+    @Unique
+    private void palettized$storeSkyLightArray(@Nullable NibbleArray array) {
+        palettized$skyLightArray = array;
+        palettized$skyLightShared = false;
+        palettized$skyLightExposed = false;
+    }
+
+    /** Returns the array of the block light for a write. */
+    @Unique
+    private NibbleArray palettized$prepareBlockLightArray() {
+        NibbleArray array = palettized$blockLightArray;
+        if (array == null) {
+            array = SectionLight.expand(palettized$blockLight);
+            palettized$storeBlockLightArray(array);
+        } else if (palettized$blockLightShared) {
+            array = SectionLight.copy(array);
+            palettized$storeBlockLightArray(array);
+        }
+        return array;
+    }
+
+    /** Returns the array of the skylight for a write, or null in a section of a world without sky. */
+    @Unique
+    @Nullable
+    private NibbleArray palettized$prepareSkyLightArray() {
+        NibbleArray array = palettized$skyLightArray;
+        if (array == null) {
+            int skyLight = palettized$skyLight;
+            if (skyLight == SectionLight.NO_SKY) {
+                return null;
+            }
+            array = SectionLight.expand(skyLight);
+            palettized$storeSkyLightArray(array);
+        } else if (palettized$skyLightShared) {
+            array = SectionLight.copy(array);
+            palettized$storeSkyLightArray(array);
+        }
+        return array;
     }
 
     @Nullable
@@ -128,12 +211,12 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
             if (value >= 0) {
                 palettized$blockLight = value;
             }
-            palettized$blockLightArray = array;
+            palettized$storeBlockLightArray(array);
         } else {
             if (value >= 0) {
                 palettized$skyLight = value;
             }
-            palettized$skyLightArray = array;
+            palettized$storeSkyLightArray(array);
         }
     }
 
@@ -153,14 +236,9 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
      */
     @Overwrite
     public void setExtBlocklightValue(int x, int y, int z, int value) {
-        NibbleArray array = palettized$blockLightArray;
-        if (array == null) {
-            if (value == palettized$blockLight) {
-                return;
-            }
-            array = getBlocklightArray();
+        if (palettized$blockLightArray != null || value != palettized$blockLight) {
+            palettized$prepareBlockLightArray().set(x, y, z, value);
         }
-        array.set(x, y, z, value);
     }
 
     /**
@@ -170,11 +248,8 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
      */
     @Overwrite
     public NibbleArray getBlocklightArray() {
-        NibbleArray array = palettized$blockLightArray;
-        if (array == null) {
-            array = SectionLight.expand(palettized$blockLight);
-            palettized$blockLightArray = array;
-        }
+        NibbleArray array = palettized$prepareBlockLightArray();
+        palettized$blockLightExposed = true;
         return array;
     }
 
@@ -184,7 +259,8 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
      */
     @Overwrite
     public void setBlocklightArray(NibbleArray array) {
-        palettized$blockLightArray = array;
+        palettized$storeBlockLightArray(array);
+        palettized$blockLightExposed = true;
     }
 
     /**
@@ -206,14 +282,10 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
      */
     @Overwrite
     public void setExtSkylightValue(int x, int y, int z, int value) {
-        NibbleArray array = palettized$skyLightArray;
-        if (array == null) {
-            if (value == palettized$skyLight || palettized$skyLight == SectionLight.NO_SKY) {
-                return;
-            }
-            array = getSkylightArray();
+        boolean hasSky = palettized$skyLight != SectionLight.NO_SKY;
+        if (palettized$skyLightArray != null || (hasSky && value != palettized$skyLight)) {
+            palettized$prepareSkyLightArray().set(x, y, z, value);
         }
-        array.set(x, y, z, value);
     }
 
     /**
@@ -222,11 +294,8 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
      */
     @Overwrite
     public NibbleArray getSkylightArray() {
-        NibbleArray array = palettized$skyLightArray;
-        if (array == null && palettized$skyLight != SectionLight.NO_SKY) {
-            array = SectionLight.expand(palettized$skyLight);
-            palettized$skyLightArray = array;
-        }
+        NibbleArray array = palettized$prepareSkyLightArray();
+        palettized$skyLightExposed = true;
         return array;
     }
 
@@ -239,7 +308,8 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         if (array == null) {
             palettized$skyLight = SectionLight.NO_SKY;
         }
-        palettized$skyLightArray = array;
+        palettized$storeSkyLightArray(array);
+        palettized$skyLightExposed = true;
     }
 
     /**
@@ -259,6 +329,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     @Override
     public void palettized$setStates(PalettizedArray<BlockState> states) {
         palettized$states = states;
+        palettized$statesShared = false;
         palettized$changed = false;
         palettized$recountBlocks();
     }
@@ -272,6 +343,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         }
         if (blockRefCount == 0) {
             palettized$states = palettized$AIR;
+            palettized$statesShared = false;
         }
     }
 
@@ -331,8 +403,9 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         tickRefCount = tickingBlocks;
     }
 
-    @Override
-    public void palettized$narrowChangedStates() {
+    // drops the states that no block has, and stores the indices in the fewest bits
+    @Unique
+    private void palettized$narrowStates() {
         if (!palettized$changed) {
             return;
         }
@@ -340,6 +413,7 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
         PalettizedArray<BlockState> narrowed = palettized$states.narrow();
         if (narrowed != palettized$states) {
             palettized$states = narrowed;
+            palettized$statesShared = false;
         }
     }
 
@@ -450,6 +524,10 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
     @Unique
     private void palettized$putState(int index, BlockState state) {
         palettized$changed = true;
+        if (palettized$statesShared) {
+            palettized$states = palettized$states.copy();
+            palettized$statesShared = false;
+        }
         PalettizedArray<BlockState> updated = palettized$states.set(index, state.getStorageId());
         // a volatile store costs a fence, and set() usually returns the same array
         if (updated != palettized$states) {

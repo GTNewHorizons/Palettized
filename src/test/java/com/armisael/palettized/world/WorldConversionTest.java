@@ -32,7 +32,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import com.armisael.palettized.section.PalettizedFormat;
+import com.armisael.palettized.section.TerrainFormat;
 import com.armisael.palettized.section.TestSections;
 
 /** Checks that {@link WorldConversion} rewrites the chunks of each dimension's region folder, and only those. */
@@ -312,7 +312,10 @@ class WorldConversionTest {
         NBTTagList sections = converted.getCompoundTag("Level")
             .getTagList("Sections", Constants.NBT.TAG_COMPOUND);
         for (int i = 0; i < sections.tagCount(); i++) {
-            PalettizedFormat.convertEndlessIdsNbt(sections.getCompoundTagAt(i));
+            NBTTagCompound sectionTag = sections.getCompoundTagAt(i);
+            byte[] terrain = TerrainFormat.readSectionTag(sectionTag);
+            TerrainFormat.removeTags(sectionTag);
+            sectionTag.setByteArray(TerrainFormat.TAG, terrain);
         }
         return converted;
     }

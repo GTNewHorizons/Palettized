@@ -3,11 +3,8 @@ package com.armisael.palettized.section;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.Random;
-import java.util.stream.Stream;
 
 import net.minecraft.nbt.NBTTagCompound;
-
-import org.junit.jupiter.params.provider.Arguments;
 
 import com.armisael.palettized.api.TestArrays;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
@@ -19,11 +16,6 @@ public final class TestSections {
     public static final int MAX_METADATA = 0xFFFF;
 
     private TestSections() {}
-
-    public static Stream<Arguments> valuePools() {
-        final int SMALL_MAX_VALUE = 0xFFF;
-        return TestArrays.createValuePools(SMALL_MAX_VALUE, MAX_BLOCK_ID);
-    }
 
     /**
      * Returns the values of a section from the pool of {@link TestArrays#pickDistinct}. Entry 0 has the first value of
@@ -78,17 +70,18 @@ public final class TestSections {
     }
 
     /**
-     * Returns the ints of a section whose palette has one entry, of block ID {@code paletteBlockId}. Entry 1 has index
-     * 3, and index 3 is past the palette. The other entries have index 0.
+     * Returns the terrain of a section whose palette has one entry, of block ID {@code paletteBlockId}. Entry 1 has
+     * index 3, and index 3 is past the palette. The other entries have index 0.
      */
-    public static int[] createDamagedIndexInts(int paletteBlockId) {
+    public static byte[] createDamagedIndexTerrain(int paletteBlockId) {
         final int BITS = 2;
-        int[] words = new int[PalettizedSection.SIZE * BITS / Integer.SIZE];
-        words[0] = 0b1100;
-        int[] header = { PalettizedSection.SIZE, BITS, 1, paletteBlockId, 0 };
-        int[] ints = Arrays.copyOf(header, header.length + words.length);
-        System.arraycopy(words, 0, ints, header.length, words.length);
-        return ints;
+        final int WORD_BYTES = PalettizedSection.SIZE * BITS / Byte.SIZE;
+        // the size 4096 as a VarInt, the bits, the palette length, and the block ID and metadata of the entry
+        byte[] header = { (byte) 0x80, 0x20, BITS, 1, (byte) paletteBlockId, 0 };
+        // two bytes of uniform light follow the words
+        byte[] terrain = Arrays.copyOf(header, header.length + WORD_BYTES + 2);
+        terrain[header.length] = 0b1100;
+        return terrain;
     }
 
     /** Returns a section tag in EndlessIDs' format. The tag also has a light array that the rewrites don't change. */

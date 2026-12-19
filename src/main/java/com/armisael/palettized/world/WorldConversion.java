@@ -43,7 +43,7 @@ import net.minecraftforge.common.util.Constants;
 import org.apache.logging.log4j.Level;
 
 import com.armisael.palettized.Palettized;
-import com.armisael.palettized.section.PalettizedFormat;
+import com.armisael.palettized.section.TerrainFormat;
 import com.github.bsideup.jabel.Desugar;
 import com.google.common.io.ByteStreams;
 
@@ -417,8 +417,10 @@ public final class WorldConversion {
             int convertedSections = 0;
             for (int i = 0; i < sections.tagCount(); i++) {
                 NBTTagCompound sectionTag = sections.getCompoundTagAt(i);
-                if (!PalettizedFormat.hasPalette(sectionTag)) {
-                    PalettizedFormat.convertEndlessIdsNbt(sectionTag);
+                if (!TerrainFormat.hasTerrain(sectionTag)) {
+                    byte[] terrain = TerrainFormat.readSectionTag(sectionTag);
+                    TerrainFormat.removeTags(sectionTag);
+                    sectionTag.setByteArray(TerrainFormat.TAG, terrain);
                     convertedSections++;
                 }
             }
@@ -486,7 +488,7 @@ public final class WorldConversion {
             }
             NBTTagList sections = readSections(chunkTag);
             for (int i = 0; i < sections.tagCount(); i++) {
-                if (!PalettizedFormat.hasPalette(sections.getCompoundTagAt(i))) {
+                if (!TerrainFormat.hasTerrain(sections.getCompoundTagAt(i))) {
                     return false;
                 }
             }

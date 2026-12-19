@@ -8,11 +8,17 @@ import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.NibbleArray;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
-/** Reads and writes section light in vanilla's layout. A layer of one value doesn't have an array in memory. */
+/**
+ * Reads and writes section light. Packets and the saves before the Palettized files have vanilla's layout, and
+ * {@link TerrainFormat} has the layout of the Palettized files. A layer of one value doesn't have an array in memory.
+ */
 public final class SectionLight {
 
     public static final int BYTES = PalettizedSection.SIZE / 2;
     public static final int MAX_SECTION_PACKET_BYTES = 2 * BYTES;
+    static final int MAX_VALUE = 15;
+    private static final int DEPTH_BITS = 4;
+    static final int FULL_SKY = MAX_VALUE;
     // the sky layer of a section in a world without sky
     public static final int NO_SKY = -1;
 
@@ -32,7 +38,11 @@ public final class SectionLight {
 
     /** Returns a new array whose entries all have {@code value}. */
     public static NibbleArray expand(int value) {
-        return new NibbleArray(FILLED[value].clone(), 4);
+        return new NibbleArray(FILLED[value].clone(), DEPTH_BITS);
+    }
+
+    public static NibbleArray copy(NibbleArray array) {
+        return new NibbleArray(array.data.clone(), DEPTH_BITS);
     }
 
     /** Returns the bytes of a layer of one value, which callers don't write into. */
@@ -54,27 +64,19 @@ public final class SectionLight {
         return first & 15;
     }
 
-    public static void writeNbt(Chunk chunk, ExtendedBlockStorage section, NBTTagCompound sectionTag) {
-        PalettizedSection palettized = (PalettizedSection) section;
-        palettized.palettized$narrowLight();
-        sectionTag.setByteArray(LightLayer.BLOCK.getTag(), palettized.palettized$getLightBytes(LightLayer.BLOCK));
-        // vanilla writes dark sky light for a world without sky
-        byte[] skyBytes = hasSky(chunk) ? palettized.palettized$getLightBytes(LightLayer.SKY) : null;
-        sectionTag.setByteArray(LightLayer.SKY.getTag(), skyBytes != null ? skyBytes : FILLED[0]);
-    }
-
-    public static void readNbt(Chunk chunk, ExtendedBlockStorage section, NBTTagCompound sectionTag) {
-        readLayerNbt(section, sectionTag, LightLayer.BLOCK);
-        if (hasSky(chunk)) {
-            readLayerNbt(section, sectionTag, LightLayer.SKY);
-        }
-    }
-
-    // a missing or short tag reads as dark
-    private static void readLayerNbt(ExtendedBlockStorage section, NBTTagCompound sectionTag, LightLayer layer) {
+    /** Returns the bytes of the layer in vanilla's tag. A missing or short tag reads as dark. */
+    static byte[] readTag(NBTTagCompound sectionTag, LightLayer layer) {
         byte[] lightBytes = sectionTag.getByteArray(layer.getTag());
-        ((PalettizedSection) section)
-            .palettized$setLightBytes(layer, lightBytes.length == BYTES ? lightBytes : FILLED[0]);
+        return lightBytes.length == BYTES ? lightBytes : FILLED[0];
+    }
+
+    static void setTerrainLight(Chunk chunk, ExtendedBlockStorage section, Terrain<?> terrain) {
+        PalettizedSection palettized = (PalettizedSection) section;
+        palettized.palettized$setLightBytes(LightLayer.BLOCK, terrain.blockLight());
+        if (hasSky(chunk)) {
+            byte[] skyBytes = terrain.skyLight();
+            palettized.palettized$setLightBytes(LightLayer.SKY, skyBytes != null ? skyBytes : FILLED[0]);
+        }
     }
 
     public static void copySection(ExtendedBlockStorage from, ExtendedBlockStorage to) {

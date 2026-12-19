@@ -26,10 +26,9 @@ import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 
 /**
- * Saves and sends section palettes ({@link PalettizedFormat}), section light ({@link SectionLight}) and column
+ * Saves and sends section palettes ({@link PalettizedSectionFormat}), section light ({@link SectionLight}) and column
  * biomes ({@link ColumnBiomes}), and saves column heights ({@link ColumnHeights}). {@link Palettized#postInit}
- * disables the managers of EndlessIDs and vanilla that saved these. Sections saved by EndlessIDs load through
- * {@link EndlessIdsFormat}.
+ * disables the managers of EndlessIDs and vanilla that saved these.
  */
 public final class PalettizedBlockManager implements DataManager.SubChunkDataManager, DataManager.ChunkDataManager,
     DataManager.PacketDataManager, DataManager.CubicPacketDataManager, DataManager.BlockPacketDataManager {
@@ -90,23 +89,17 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
 
     @Override
     public void writeSubChunkToNBT(Chunk chunk, ExtendedBlockStorage section, NBTTagCompound sectionTag) {
-        PalettizedFormat.writeNbt(section, sectionTag);
-        SectionLight.writeNbt(chunk, section, sectionTag);
+        PalettizedSectionFormat.writeNbt(section, sectionTag);
     }
 
     @Override
     public void readSubChunkFromNBT(Chunk chunk, ExtendedBlockStorage section, NBTTagCompound sectionTag) {
-        if (PalettizedFormat.hasPalette(sectionTag)) {
-            PalettizedFormat.readNbt(chunk, section, sectionTag);
-        } else {
-            EndlessIdsFormat.readSectionNbt(section, sectionTag);
-        }
-        SectionLight.readNbt(chunk, section, sectionTag);
+        PalettizedSectionFormat.readNbt(chunk, section, sectionTag);
     }
 
     @Override
     public void cloneSubChunk(Chunk fromChunk, ExtendedBlockStorage from, ExtendedBlockStorage to) {
-        PalettizedFormat.copySection(from, to);
+        PalettizedSectionFormat.copySection(from, to);
         SectionLight.copySection(from, to);
     }
 
@@ -154,14 +147,14 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
 
     @Override
     public int maxPacketSize() {
-        return SECTIONS * (PalettizedFormat.MAX_SECTION_PACKET_BYTES + SectionLight.MAX_SECTION_PACKET_BYTES)
+        return SECTIONS * (PalettizedSectionFormat.MAX_SECTION_PACKET_BYTES + SectionLight.MAX_SECTION_PACKET_BYTES)
             + ColumnBiomes.MAX_PACKET_BYTES;
     }
 
     // biomes go only in the first packet of a chunk
     @Override
     public void writeToBuffer(Chunk chunk, int subChunkMask, boolean forceUpdate, ByteBuffer buffer) {
-        PalettizedFormat.writeChunkPacket(chunk, subChunkMask, buffer);
+        PalettizedSectionFormat.writeChunkPacket(chunk, subChunkMask, buffer);
         SectionLight.writeChunkPacket(chunk, subChunkMask, buffer);
         if (forceUpdate) {
             ColumnBiomes.writePacket(((PalettizedColumn) chunk).palettized$getBiomes(), buffer);
@@ -170,7 +163,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
 
     @Override
     public void readFromBuffer(Chunk chunk, int subChunkMask, boolean forceUpdate, ByteBuffer buffer) {
-        PalettizedFormat.readChunkPacket(chunk, subChunkMask, buffer);
+        PalettizedSectionFormat.readChunkPacket(chunk, subChunkMask, buffer);
         SectionLight.readChunkPacket(chunk, subChunkMask, buffer);
         if (forceUpdate) {
             ((PalettizedColumn) chunk).palettized$setBiomes(ColumnBiomes.readPacket(buffer));
@@ -179,18 +172,18 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
 
     @Override
     public int maxPacketSizeCubic() {
-        return PalettizedFormat.MAX_SECTION_PACKET_BYTES + SectionLight.MAX_SECTION_PACKET_BYTES;
+        return PalettizedSectionFormat.MAX_SECTION_PACKET_BYTES + SectionLight.MAX_SECTION_PACKET_BYTES;
     }
 
     @Override
     public void writeToBuffer(Chunk chunk, ExtendedBlockStorage section, ByteBuffer buffer) {
-        PalettizedFormat.writeSectionPacket(section, buffer);
+        PalettizedSectionFormat.writeSectionPacket(section, buffer);
         SectionLight.writeSectionPacket(chunk, section, buffer);
     }
 
     @Override
     public void readFromBuffer(Chunk chunk, ExtendedBlockStorage section, ByteBuffer buffer) {
-        PalettizedFormat.readSectionPacket(section, buffer);
+        PalettizedSectionFormat.readSectionPacket(section, buffer);
         SectionLight.readSectionPacket(chunk, section, buffer);
     }
 
