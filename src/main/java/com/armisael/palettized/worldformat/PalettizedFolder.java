@@ -4,16 +4,20 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -92,11 +96,21 @@ public final class PalettizedFolder {
 
     /** Returns the records of the whole column, or an empty list when no chunk is saved at the position. */
     public List<StoredRecord> readColumn(int chunkX, int chunkZ) throws IOException {
-        return runOnFile(FilePosition.ofRegion(chunkX, chunkZ), false, Collections.emptyList(), region -> {
-            int x = chunkX & IN_FILE_MASK;
-            int z = chunkZ & IN_FILE_MASK;
-            return region.hasColumn(x, z) ? region.read(x, z) : Collections.emptyList();
-        });
+        ChunkCoordIntPair column = new ChunkCoordIntPair(chunkX, chunkZ);
+        return readColumns(Collections.singletonList(column)).getOrDefault(column, Collections.emptyList());
+    }
+
+    /**
+     * Returns the records of each column as {@link #readColumn} does, by the chunk's position. A position without a
+     * saved chunk has no entry. The columns of one region file are read together.
+     */
+    public Map<ChunkCoordIntPair, List<StoredRecord>> readColumns(Collection<ChunkCoordIntPair> columns)
+        throws IOException {
+        return readByFile(
+            columns,
+            column -> FilePosition.ofRegion(column.chunkXPos, column.chunkZPos),
+            column -> new ChunkCoordIntPair(column.chunkXPos & IN_FILE_MASK, column.chunkZPos & IN_FILE_MASK),
+            PalettizedFile::readColumns);
     }
 
     /**
@@ -105,11 +119,52 @@ public final class PalettizedFolder {
      * @param sectionY the section's y in the world. A world of vanilla's height has the sections 0 to 15
      */
     public List<StoredRecord> readSection(int sectionX, int sectionY, int sectionZ) throws IOException {
-        return runOnFile(
-            FilePosition.ofSection(sectionX, sectionY, sectionZ),
-            false,
-            Collections.emptyList(),
-            zone -> zone.readSection(sectionX & IN_FILE_MASK, sectionZ & IN_FILE_MASK, getSectionInZone(sectionY)));
+        ChunkPosition section = new ChunkPosition(sectionX, sectionY, sectionZ);
+        return readSections(Collections.singletonList(section)).getOrDefault(section, Collections.emptyList());
+    }
+
+    /**
+     * Returns the records of each section as {@link #readSection} does, by the section's position. A section without a
+     * record has no entry. The sections of one zone file are read together.
+     */
+    public Map<ChunkPosition, List<StoredRecord>> readSections(Collection<ChunkPosition> sections) throws IOException {
+        return readByFile(
+            sections,
+            section -> FilePosition.ofSection(section.chunkPosX, section.chunkPosY, section.chunkPosZ),
+            section -> new ChunkPosition(
+                section.chunkPosX & IN_FILE_MASK,
+                getSectionInZone(section.chunkPosY),
+                section.chunkPosZ & IN_FILE_MASK),
+            PalettizedFile::readSections);
+    }
+
+    /**
+     * Reads each file once, and returns the records by the position in {@code positions}.
+     *
+     * @param toInFile returns the position in its file of a position in the world
+     * @param read     reads the records at positions in a file
+     */
+    private <P> Map<P, List<StoredRecord>> readByFile(Collection<P> positions, Function<P, FilePosition> findFile,
+        UnaryOperator<P> toInFile, FileRead<P> read) throws IOException {
+        Map<FilePosition, Map<P, P>> files = new LinkedHashMap<>();
+        for (P position : positions) {
+            files.computeIfAbsent(findFile.apply(position), file -> new HashMap<>())
+                .put(toInFile.apply(position), position);
+        }
+
+        Map<P, List<StoredRecord>> records = new HashMap<>();
+        for (Map.Entry<FilePosition, Map<P, P>> file : files.entrySet()) {
+            Map<P, P> positionsByInFile = file.getValue();
+            Map<P, List<StoredRecord>> fileRecords = runOnFile(
+                file.getKey(),
+                false,
+                Collections.emptyMap(),
+                opened -> read.run(opened, positionsByInFile.keySet()));
+            for (Map.Entry<P, List<StoredRecord>> inFile : fileRecords.entrySet()) {
+                records.put(positionsByInFile.get(inFile.getKey()), inFile.getValue());
+            }
+        }
+        return records;
     }
 
     public boolean hasSection(int sectionX, int sectionY, int sectionZ) throws IOException {
@@ -146,10 +201,37 @@ public final class PalettizedFolder {
     /** Writes the records of a whole column to its region file as {@link PalettizedFile#write} does. */
     public void writeColumn(int chunkX, int chunkZ, Map<RecordKey, byte[]> payloads, Predicate<RecordKey> replaced)
         throws IOException {
-        runOnFile(FilePosition.ofRegion(chunkX, chunkZ), true, null, region -> {
-            region.write(chunkX & IN_FILE_MASK, chunkZ & IN_FILE_MASK, payloads, replaced);
-            return null;
-        });
+        writeColumns(Collections.singletonMap(new ChunkCoordIntPair(chunkX, chunkZ), payloads), replaced);
+    }
+
+    /**
+     * Writes each column as {@link #writeColumn} does. The columns of one region file are one batch.
+     *
+     * @param columns the payloads of each column by the chunk's position
+     */
+    public void writeColumns(Map<ChunkCoordIntPair, Map<RecordKey, byte[]>> columns, Predicate<RecordKey> replaced)
+        throws IOException {
+        Map<FilePosition, List<ColumnWrite>> regions = new LinkedHashMap<>();
+        for (Map.Entry<ChunkCoordIntPair, Map<RecordKey, byte[]>> column : columns.entrySet()) {
+            ChunkCoordIntPair position = column.getKey();
+            regions
+                .computeIfAbsent(
+                    FilePosition.ofRegion(position.chunkXPos, position.chunkZPos),
+                    region -> new ArrayList<>())
+                .add(
+                    new ColumnWrite(
+                        position.chunkXPos & IN_FILE_MASK,
+                        position.chunkZPos & IN_FILE_MASK,
+                        column.getValue(),
+                        replaced));
+        }
+
+        for (Map.Entry<FilePosition, List<ColumnWrite>> region : regions.entrySet()) {
+            runOnFile(region.getKey(), true, null, file -> {
+                file.write(region.getValue());
+                return null;
+            });
+        }
     }
 
     /**
@@ -160,15 +242,46 @@ public final class PalettizedFolder {
      */
     public void writeSection(int sectionX, int sectionY, int sectionZ, Map<RecordKey, byte[]> payloads)
         throws IOException {
-        int sectionInZone = getSectionInZone(sectionY);
-        runOnFile(FilePosition.ofSection(sectionX, sectionY, sectionZ), true, null, zone -> {
-            zone.write(
-                sectionX & IN_FILE_MASK,
-                sectionZ & IN_FILE_MASK,
-                payloads,
-                key -> key.sectionY() == sectionInZone);
-            return null;
-        });
+        writeSections(Collections.singletonMap(new ChunkPosition(sectionX, sectionY, sectionZ), payloads));
+    }
+
+    /**
+     * Writes each section as {@link #writeSection} does. The sections of one zone file are one batch.
+     *
+     * @param sections the payloads of each section by its position, as in {@link #listSections}
+     */
+    public void writeSections(Map<ChunkPosition, Map<RecordKey, byte[]>> sections) throws IOException {
+        Map<FilePosition, Map<Integer, ColumnSections>> zones = new LinkedHashMap<>();
+        for (Map.Entry<ChunkPosition, Map<RecordKey, byte[]>> section : sections.entrySet()) {
+            ChunkPosition position = section.getKey();
+            int column = PalettizedFileFormat
+                .packColumn(position.chunkPosX & IN_FILE_MASK, position.chunkPosZ & IN_FILE_MASK);
+            ColumnSections columnSections = zones
+                .computeIfAbsent(
+                    FilePosition.ofSection(position.chunkPosX, position.chunkPosY, position.chunkPosZ),
+                    zone -> new LinkedHashMap<>())
+                .computeIfAbsent(column, key -> new ColumnSections());
+            columnSections.payloads.putAll(section.getValue());
+            columnSections.sectionsInZone.add(getSectionInZone(position.chunkPosY));
+        }
+
+        for (Map.Entry<FilePosition, Map<Integer, ColumnSections>> zone : zones.entrySet()) {
+            List<ColumnWrite> writes = new ArrayList<>();
+            for (Map.Entry<Integer, ColumnSections> column : zone.getValue()
+                .entrySet()) {
+                ColumnSections columnSections = column.getValue();
+                writes.add(
+                    new ColumnWrite(
+                        PalettizedFileFormat.getColumnX(column.getKey()),
+                        PalettizedFileFormat.getColumnZ(column.getKey()),
+                        columnSections.payloads,
+                        key -> columnSections.sectionsInZone.contains(key.sectionY())));
+            }
+            runOnFile(zone.getKey(), true, null, file -> {
+                file.write(writes);
+                return null;
+            });
+        }
     }
 
     /** Returns the y in its zone of a section at {@code sectionY} in the world, from 0 to 31. */
@@ -388,9 +501,21 @@ public final class PalettizedFolder {
         T run(PalettizedFile file) throws IOException;
     }
 
+    private interface FileRead<P> {
+
+        Map<P, List<StoredRecord>> run(PalettizedFile file, Collection<P> positions) throws IOException;
+    }
+
     private interface FileOperation {
 
         void run(PalettizedFile file) throws IOException;
+    }
+
+    /** The payloads of the sections of one column to write to a zone file, and the y in the zone of each section. */
+    private static final class ColumnSections {
+
+        final Map<RecordKey, byte[]> payloads = new LinkedHashMap<>();
+        final Set<Integer> sectionsInZone = new HashSet<>();
     }
 
     /** An open file with the number of finished saves at its last use and its last compaction. */

@@ -3,6 +3,9 @@ package com.armisael.palettized.world;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -199,8 +202,25 @@ public final class ChunkStorage {
      */
     @Nullable
     public NBTTagCompound readColumn(int chunkX, int chunkZ) throws IOException {
-        List<StoredRecord> records = palettizedFolder.readColumn(chunkX, chunkZ);
-        return records.isEmpty() ? null : ChunkRecords.mergeColumn(decompress(chunkX, chunkZ, records));
+        ChunkCoordIntPair column = new ChunkCoordIntPair(chunkX, chunkZ);
+        return readColumns(Collections.singletonList(column)).get(column);
+    }
+
+    /**
+     * Returns the NBT of each whole column as {@link #readColumn} does, by the chunk's position. A position without a
+     * saved chunk has no entry. The columns of one region file are read together.
+     */
+    public Map<ChunkCoordIntPair, NBTTagCompound> readColumns(Collection<ChunkCoordIntPair> columns)
+        throws IOException {
+        Map<ChunkCoordIntPair, NBTTagCompound> columnTags = new HashMap<>();
+        for (Map.Entry<ChunkCoordIntPair, List<StoredRecord>> records : palettizedFolder.readColumns(columns)
+            .entrySet()) {
+            ChunkCoordIntPair column = records.getKey();
+            columnTags.put(
+                column,
+                ChunkRecords.mergeColumn(decompress(column.chunkXPos, column.chunkZPos, records.getValue())));
+        }
+        return columnTags;
     }
 
     /**
@@ -208,12 +228,23 @@ public final class ChunkStorage {
      * entities, the tile entities and the tile ticks in {@code Level} aren't written.
      */
     public void writeColumn(int chunkX, int chunkZ, NBTTagCompound columnTag) throws IOException {
+        writeColumns(Collections.singletonMap(new ChunkCoordIntPair(chunkX, chunkZ), columnTag));
+    }
+
+    /**
+     * Writes each whole column as {@link #writeColumn} does. The columns of one region file are one batch.
+     *
+     * @param columnTags the tag of each column by the chunk's position
+     */
+    public void writeColumns(Map<ChunkCoordIntPair, NBTTagCompound> columnTags) throws IOException {
         hasSectionSaves = true;
-        palettizedFolder.writeColumn(
-            chunkX,
-            chunkZ,
-            ChunkRecords.splitColumn(columnTag, DataRegistry.getRegisteredManagers()),
-            key -> true);
+        Map<ChunkCoordIntPair, Map<RecordKey, byte[]>> columns = new LinkedHashMap<>();
+        for (Map.Entry<ChunkCoordIntPair, NBTTagCompound> column : columnTags.entrySet()) {
+            columns.put(
+                column.getKey(),
+                ChunkRecords.splitColumn(column.getValue(), DataRegistry.getRegisteredManagers()));
+        }
+        palettizedFolder.writeColumns(columns, key -> true);
     }
 
     /** @param sectionY the section's y in the world. A world of vanilla's height has the sections 0 to 15 */
@@ -229,10 +260,26 @@ public final class ChunkStorage {
      */
     @Nullable
     public NBTTagCompound readSection(int sectionX, int sectionY, int sectionZ) throws IOException {
-        List<StoredRecord> records = palettizedFolder.readSection(sectionX, sectionY, sectionZ);
-        return records.isEmpty() ? null
-            : ChunkRecords
-                .mergeSection(PalettizedFolder.getSectionInZone(sectionY), decompress(sectionX, sectionZ, records));
+        ChunkPosition section = new ChunkPosition(sectionX, sectionY, sectionZ);
+        return readSections(Collections.singletonList(section)).get(section);
+    }
+
+    /**
+     * Returns the NBT of each saved section as {@link #readSection} does, by the section's position. A section that
+     * isn't saved has no entry. The sections of one zone file are read together.
+     */
+    public Map<ChunkPosition, NBTTagCompound> readSections(Collection<ChunkPosition> sections) throws IOException {
+        Map<ChunkPosition, NBTTagCompound> sectionTags = new HashMap<>();
+        for (Map.Entry<ChunkPosition, List<StoredRecord>> records : palettizedFolder.readSections(sections)
+            .entrySet()) {
+            ChunkPosition section = records.getKey();
+            sectionTags.put(
+                section,
+                ChunkRecords.mergeSection(
+                    PalettizedFolder.getSectionInZone(section.chunkPosY),
+                    decompress(section.chunkPosX, section.chunkPosZ, records.getValue())));
+        }
+        return sectionTags;
     }
 
     /**
@@ -244,15 +291,26 @@ public final class ChunkStorage {
      *                   {@code Palettized}
      */
     public void writeSection(int sectionX, int sectionY, int sectionZ, NBTTagCompound sectionTag) throws IOException {
+        writeSections(Collections.singletonMap(new ChunkPosition(sectionX, sectionY, sectionZ), sectionTag));
+    }
+
+    /**
+     * Writes each section as {@link #writeSection} does. The sections of one zone file are one batch.
+     *
+     * @param sectionTags the tag of each section by its position, as in {@link #listSections}
+     */
+    public void writeSections(Map<ChunkPosition, NBTTagCompound> sectionTags) throws IOException {
         hasSectionSaves = true;
-        palettizedFolder.writeSection(
-            sectionX,
-            sectionY,
-            sectionZ,
-            ChunkRecords.splitSection(
-                PalettizedFolder.getSectionInZone(sectionY),
-                sectionTag,
-                DataRegistry.getRegisteredManagers()));
+        Map<ChunkPosition, Map<RecordKey, byte[]>> sections = new LinkedHashMap<>();
+        for (Map.Entry<ChunkPosition, NBTTagCompound> section : sectionTags.entrySet()) {
+            sections.put(
+                section.getKey(),
+                ChunkRecords.splitSection(
+                    PalettizedFolder.getSectionInZone(section.getKey().chunkPosY),
+                    section.getValue(),
+                    DataRegistry.getRegisteredManagers()));
+        }
+        palettizedFolder.writeSections(sections);
     }
 
     /** Returns the position of each saved section. */

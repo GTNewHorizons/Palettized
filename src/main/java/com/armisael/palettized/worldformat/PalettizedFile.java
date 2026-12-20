@@ -14,9 +14,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -28,6 +31,9 @@ import java.util.function.LongPredicate;
 import java.util.function.Predicate;
 
 import javax.annotation.Nullable;
+
+import net.minecraft.world.ChunkCoordIntPair;
+import net.minecraft.world.ChunkPosition;
 
 import com.armisael.palettized.Palettized;
 import com.armisael.palettized.section.PalettizedBlockManager;
@@ -306,12 +312,63 @@ public final class PalettizedFile implements Closeable {
 
     /** Returns the records of the column at {@code x, z} in the file, without those of uninstalled managers. */
     public synchronized List<StoredRecord> read(int x, int z) throws IOException {
-        return read(selectInstalled(x, z, orderKey -> true));
+        return new ArrayList<>(readByOrderKey(selectInstalled(x, z, orderKey -> true)).values());
     }
 
-    /** Returns the records of one section of the column at {@code x, z} in the file, as {@link #read} does. */
-    public synchronized List<StoredRecord> readSection(int x, int z, int sectionY) throws IOException {
-        return read(selectInstalled(x, z, orderKey -> PalettizedFileFormat.getSectionY(orderKey) == sectionY));
+    /**
+     * Returns the records of each column with a {@link RecordType#COLUMN} record, as {@link #read} does.
+     *
+     * @param columns the x and the z in the file of each column
+     * @return the records by the position in {@code columns}
+     */
+    public synchronized Map<ChunkCoordIntPair, List<StoredRecord>> readColumns(Collection<ChunkCoordIntPair> columns)
+        throws IOException {
+        List<Map.Entry<Long, RecordLocation>> records = new ArrayList<>();
+        for (ChunkCoordIntPair column : columns) {
+            if (hasColumn(column.chunkXPos, column.chunkZPos)) {
+                records.addAll(selectInstalled(column.chunkXPos, column.chunkZPos, orderKey -> true));
+            }
+        }
+
+        Map<ChunkCoordIntPair, List<StoredRecord>> columnRecords = new HashMap<>();
+        for (Map.Entry<Long, StoredRecord> record : readByOrderKey(records).entrySet()) {
+            int column = PalettizedFileFormat.getColumn(record.getKey());
+            columnRecords.computeIfAbsent(
+                new ChunkCoordIntPair(PalettizedFileFormat.getColumnX(column), PalettizedFileFormat.getColumnZ(column)),
+                key -> new ArrayList<>())
+                .add(record.getValue());
+        }
+        return columnRecords;
+    }
+
+    /**
+     * Returns the records of each section that has a record, as {@link #read} does.
+     *
+     * @param sections the x and the z in the file and the y in the zone of each section
+     * @return the records by the position in {@code sections}
+     */
+    public synchronized Map<ChunkPosition, List<StoredRecord>> readSections(Collection<ChunkPosition> sections)
+        throws IOException {
+        List<Map.Entry<Long, RecordLocation>> records = new ArrayList<>();
+        for (ChunkPosition section : sections) {
+            records.addAll(
+                selectInstalled(
+                    section.chunkPosX,
+                    section.chunkPosZ,
+                    orderKey -> PalettizedFileFormat.getSectionY(orderKey) == section.chunkPosY));
+        }
+
+        Map<ChunkPosition, List<StoredRecord>> sectionRecords = new HashMap<>();
+        for (Map.Entry<Long, StoredRecord> record : readByOrderKey(records).entrySet()) {
+            int column = PalettizedFileFormat.getColumn(record.getKey());
+            ChunkPosition section = new ChunkPosition(
+                PalettizedFileFormat.getColumnX(column),
+                PalettizedFileFormat.getSectionY(record.getKey()),
+                PalettizedFileFormat.getColumnZ(column));
+            sectionRecords.computeIfAbsent(section, key -> new ArrayList<>())
+                .add(record.getValue());
+        }
+        return sectionRecords;
     }
 
     /**
@@ -344,12 +401,13 @@ public final class PalettizedFile implements Closeable {
         return records;
     }
 
-    private List<StoredRecord> read(List<Map.Entry<Long, RecordLocation>> records) throws IOException {
+    /** Returns the records by order key, in their order in the file. */
+    private Map<Long, StoredRecord> readByOrderKey(List<Map.Entry<Long, RecordLocation>> records) throws IOException {
         records.sort(
             Comparator.comparingLong(
                 record -> record.getValue()
                     .start()));
-        List<StoredRecord> read = new ArrayList<>();
+        Map<Long, StoredRecord> read = new LinkedHashMap<>();
         int first = 0;
         while (first < records.size()) {
             // records next to each other are one read
@@ -375,7 +433,8 @@ public final class PalettizedFile implements Closeable {
                 byte[] frame = new byte[record.getValue()
                     .size() - PalettizedFileFormat.RECORD_HEADER_BYTES];
                 run.get(frame);
-                read.add(
+                read.put(
+                    record.getKey(),
                     new StoredRecord(
                         toRecordKey(record.getKey()),
                         new StoredRecord.ZstdFrame(frame, rawLength),
@@ -404,12 +463,38 @@ public final class PalettizedFile implements Closeable {
      */
     public synchronized void write(int x, int z, Map<RecordKey, byte[]> payloads, Predicate<RecordKey> replaced)
         throws IOException {
-        int column = PalettizedFileFormat.packColumn(x, z);
+        write(Collections.singletonList(new ColumnWrite(x, z, payloads, replaced)));
+    }
+
+    /**
+     * Appends one batch with the records of several columns, each as {@link #write(int, int, Map, Predicate)} writes
+     * one column.
+     *
+     * @param writes at most one write of each column
+     */
+    public synchronized void write(List<ColumnWrite> writes) throws IOException {
+        Set<RecordKey> keys = new HashSet<>();
+        for (ColumnWrite write : writes) {
+            keys.addAll(
+                write.payloads()
+                    .keySet());
+        }
         BatchWriter batch = new BatchWriter(end);
-        List<String> names = addManagerNames(payloads.keySet());
+        List<String> names = addManagerNames(keys);
         if (names.size() > managerNames.size()) {
             batch.addNames(PalettizedFileFormat.encodeNames(names));
         }
+        for (ColumnWrite write : writes) {
+            addColumn(write, names, batch);
+        }
+        if (!batch.isEmpty()) {
+            append(batch, names);
+        }
+    }
+
+    private void addColumn(ColumnWrite write, List<String> names, BatchWriter batch) throws IOException {
+        int column = PalettizedFileFormat.packColumn(write.x(), write.z());
+        Map<RecordKey, byte[]> payloads = write.payloads();
         for (Map.Entry<RecordKey, byte[]> payload : payloads.entrySet()) {
             RecordKey key = payload.getKey();
             if (key.isWholeColumn() == hasSections) {
@@ -428,12 +513,10 @@ public final class PalettizedFile implements Closeable {
         for (long orderKey : PalettizedFileFormat.selectColumn(index, column)
             .keySet()) {
             RecordKey key = toRecordKey(orderKey);
-            if (isInstalled(orderKey) && replaced.test(key) && !payloads.containsKey(key)) {
+            if (isInstalled(orderKey) && write.replaced()
+                .test(key) && !payloads.containsKey(key)) {
                 batch.addDeletion(orderKey);
             }
-        }
-        if (!batch.isEmpty()) {
-            append(batch, names);
         }
     }
 

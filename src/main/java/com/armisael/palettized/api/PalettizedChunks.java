@@ -2,7 +2,9 @@ package com.armisael.palettized.api;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 import javax.annotation.Nullable;
 
@@ -72,6 +74,27 @@ public final class PalettizedChunks {
             .writeColumn(chunkX, chunkZ, columnTag);
     }
 
+    /**
+     * Returns the NBT of each saved chunk as {@link #readColumn} does, by the chunk's position. A chunk that isn't
+     * saved has no entry. The chunks that are in one file are read together. A file has 32 chunks on each side.
+     */
+    public static Map<ChunkCoordIntPair, NBTTagCompound> readColumns(File dimensionFolder,
+        Collection<ChunkCoordIntPair> columns) throws IOException {
+        return ChunkStorage.of(dimensionFolder)
+            .readColumns(columns);
+    }
+
+    /**
+     * Saves each chunk as {@link #writeColumn} does. The chunks that are in one file are one write to the file.
+     *
+     * @param columnTags the tag of each chunk by the chunk's position
+     */
+    public static void writeColumns(File dimensionFolder, Map<ChunkCoordIntPair, NBTTagCompound> columnTags)
+        throws IOException {
+        ChunkStorage.of(dimensionFolder)
+            .writeColumns(columnTags);
+    }
+
     /** @param sectionY the section's y, which is 0 to 15 in a world of vanilla's height */
     public static boolean isSectionSaved(File dimensionFolder, int sectionX, int sectionY, int sectionZ)
         throws IOException {
@@ -93,6 +116,16 @@ public final class PalettizedChunks {
     }
 
     /**
+     * Returns the NBT of each saved section as {@link #readSection} does, by the section's position. A section that
+     * isn't saved has no entry. The sections that are in one file are read together.
+     */
+    public static Map<ChunkPosition, NBTTagCompound> readSections(File dimensionFolder,
+        Collection<ChunkPosition> sections) throws IOException {
+        return ChunkStorage.of(dimensionFolder)
+            .readSections(sections);
+    }
+
+    /**
      * Saves one section, and replaces what was saved of the section.
      *
      * @param sectionTag a tag as in {@code Level.Sections} with the blocks in the tag {@code Palettized}, which can
@@ -103,6 +136,18 @@ public final class PalettizedChunks {
         NBTTagCompound sectionTag) throws IOException {
         ChunkStorage.of(dimensionFolder)
             .writeSection(sectionX, sectionY, sectionZ, sectionTag);
+    }
+
+    /**
+     * Saves each section as {@link #writeSection} does. The sections that are in one file are one write to the file. A
+     * file has 32 sections on each side.
+     *
+     * @param sectionTags the tag of each section by its position, as in {@link #listSections}
+     */
+    public static void writeSections(File dimensionFolder, Map<ChunkPosition, NBTTagCompound> sectionTags)
+        throws IOException {
+        ChunkStorage.of(dimensionFolder)
+            .writeSections(sectionTags);
     }
 
     /** Returns the position of each saved section of the dimension. */
