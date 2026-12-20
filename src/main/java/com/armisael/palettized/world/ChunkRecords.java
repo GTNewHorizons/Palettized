@@ -5,10 +5,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+
+import javax.annotation.Nullable;
 
 import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
@@ -18,6 +19,7 @@ import net.minecraftforge.common.util.Constants;
 
 import com.armisael.palettized.section.TerrainFormat;
 import com.armisael.palettized.worldformat.RecordKey;
+import com.armisael.palettized.worldformat.RecordType;
 import com.github.bsideup.jabel.Desugar;
 
 /**
@@ -34,6 +36,7 @@ final class ChunkRecords {
     private static final String ENTITIES = "Entities";
     private static final String TILE_ENTITIES = "TileEntities";
     private static final String TILE_TICKS = "TileTicks";
+    private static final String[] SECTION_LISTS = { ENTITIES, TILE_ENTITIES, TILE_TICKS };
     private static final String ENTITY_POSITION = "Pos";
     private static final String BLOCK_Y = "y";
     // the tags that privileged ChunkAPI managers write into a section, in the contents record of the section
@@ -52,15 +55,43 @@ final class ChunkRecords {
      * @throws IOException if a section is outside the world
      */
     static Map<RecordKey, byte[]> split(NBTTagCompound chunkTag, Set<String> managers) throws IOException {
-        NBTTagCompound column = copyTags(chunkTag);
-        NBTTagCompound level = copyTags(chunkTag.getCompoundTag(LEVEL));
-        column.setTag(LEVEL, level);
+        NBTTagCompound level = chunkTag.getCompoundTag(LEVEL);
         NBTTagCompound[] contents = new NBTTagCompound[SECTIONS];
-        for (String list : new String[] { ENTITIES, TILE_ENTITIES, TILE_TICKS }) {
+        for (String list : SECTION_LISTS) {
             splitBySection(level.getTagList(list, Constants.NBT.TAG_COMPOUND), list, contents);
+        }
+        Map<RecordKey, byte[]> payloads = splitColumn(chunkTag, managers);
+        NBTTagList sections = level.getTagList(SECTION_LIST, Constants.NBT.TAG_COMPOUND);
+        for (int i = 0; i < sections.tagCount(); i++) {
+            NBTTagCompound sectionTag = sections.getCompoundTagAt(i);
+            int y = sectionTag.getByte(SECTION_Y);
+            if (y < 0 || y >= SECTIONS) {
+                throw new IOException("Section at height " + y + " (expected 0 to " + (SECTIONS - 1) + ")");
+            }
+            addSection(y, sectionTag, true, contents[y], managers, payloads);
+            contents[y] = null;
+        }
+        for (int y = 0; y < SECTIONS; y++) {
+            if (contents[y] != null) {
+                addSection(y, null, false, contents[y], managers, payloads);
+            }
+        }
+        return payloads;
+    }
+
+    /**
+     * Returns the payload of each record of the whole column. {@code Level.Sections} and the lists that
+     * {@link #splitSection} reads aren't in a record.
+     *
+     * @param managers the names of the installed ChunkAPI managers
+     */
+    static Map<RecordKey, byte[]> splitColumn(NBTTagCompound columnTag, Set<String> managers) throws IOException {
+        NBTTagCompound column = copyTags(columnTag);
+        NBTTagCompound level = copyTags(columnTag.getCompoundTag(LEVEL));
+        column.setTag(LEVEL, level);
+        for (String list : SECTION_LISTS) {
             level.removeTag(list);
         }
-        NBTTagList sections = level.getTagList(SECTION_LIST, Constants.NBT.TAG_COMPOUND);
         level.removeTag(SECTION_LIST);
         level.removeTag(X);
         level.removeTag(Z);
@@ -72,30 +103,60 @@ final class ChunkRecords {
 
         Map<RecordKey, byte[]> payloads = new LinkedHashMap<>();
         payloads.put(RecordKey.COLUMN, writeNbt(column));
-        for (int i = 0; i < sections.tagCount(); i++) {
-            NBTTagCompound sectionTag = copyTags(sections.getCompoundTagAt(i));
-            int y = sectionTag.getByte(SECTION_Y);
-            if (y < 0 || y >= SECTIONS) {
-                throw new IOException("Section at height " + y + " (expected 0 to " + (SECTIONS - 1) + ")");
-            }
-            byte[] terrain = TerrainFormat.readSectionTag(sectionTag);
-            if (!TerrainFormat.isEmpty(terrain)) {
-                payloads.put(RecordKey.createTerrain(y), terrain);
-            }
-            TerrainFormat.removeTags(sectionTag);
-            sectionTag.removeTag(SECTION_Y);
-            moveManagerData(sectionTag, managers, y, managerData);
-            if (!sectionTag.hasNoTags()) {
-                getOrCreate(contents, y).setTag(SECTION_TAGS, sectionTag);
-            }
-        }
-        for (int y = 0; y < SECTIONS; y++) {
-            if (contents[y] != null) {
-                payloads.put(RecordKey.createContents(y), writeNbt(contents[y]));
-            }
-        }
         payloads.putAll(managerData);
         return payloads;
+    }
+
+    /**
+     * Returns the payload of each record of one section. A record that would be empty isn't in the map.
+     *
+     * @param sectionY   the section's y in its zone
+     * @param sectionTag a tag as in {@code Level.Sections}, which can also have the entities, the tile entities and the
+     *                   tile ticks of the section as {@code Level} has those of a chunk. The terrain is read from the
+     *                   byte array {@link TerrainFormat#TAG}
+     */
+    static Map<RecordKey, byte[]> splitSection(int sectionY, NBTTagCompound sectionTag, Set<String> managers)
+        throws IOException {
+        NBTTagCompound tags = copyTags(sectionTag);
+        NBTTagCompound contents = null;
+        for (String list : SECTION_LISTS) {
+            if (tags.getTagList(list, Constants.NBT.TAG_COMPOUND)
+                .tagCount() > 0) {
+                contents = contents != null ? contents : new NBTTagCompound();
+                contents.setTag(list, tags.getTag(list));
+            }
+            tags.removeTag(list);
+        }
+        Map<RecordKey, byte[]> payloads = new LinkedHashMap<>();
+        addSection(sectionY, tags, TerrainFormat.hasTerrain(tags), contents, managers, payloads);
+        return payloads;
+    }
+
+    /**
+     * @param sectionTag the tags of the section without its lists, or null
+     * @param contents   the lists of the section, or null. The other tags of the section are added to the compound
+     */
+    private static void addSection(int sectionY, @Nullable NBTTagCompound sectionTag, boolean hasTerrain,
+        @Nullable NBTTagCompound contents, Set<String> managers, Map<RecordKey, byte[]> payloads) throws IOException {
+        if (sectionTag != null) {
+            NBTTagCompound tags = copyTags(sectionTag);
+            if (hasTerrain) {
+                byte[] terrain = TerrainFormat.readSectionTag(tags);
+                if (!TerrainFormat.isEmpty(terrain)) {
+                    payloads.put(RecordKey.createTerrain(sectionY), terrain);
+                }
+            }
+            TerrainFormat.removeTags(tags);
+            tags.removeTag(SECTION_Y);
+            moveManagerData(tags, managers, sectionY, payloads);
+            if (!tags.hasNoTags()) {
+                contents = contents != null ? contents : new NBTTagCompound();
+                contents.setTag(SECTION_TAGS, tags);
+            }
+        }
+        if (contents != null) {
+            payloads.put(RecordKey.createContents(sectionY), writeNbt(contents));
+        }
     }
 
     /** Returns a compound that has the same tags. A change to the compound doesn't reach {@code tag}. */
@@ -173,66 +234,89 @@ final class ChunkRecords {
 
     /** Returns the NBT of the chunk from its payloads. The payloads have at least {@link RecordKey#COLUMN}. */
     static NBTTagCompound merge(int chunkX, int chunkZ, Map<RecordKey, byte[]> payloads) throws IOException {
-        NBTTagCompound chunkTag = readNbt(payloads.get(RecordKey.COLUMN));
+        NBTTagCompound chunkTag = mergeColumn(payloads);
         NBTTagCompound level = chunkTag.getCompoundTag(LEVEL);
-        chunkTag.setTag(LEVEL, level);
         level.setInteger(X, chunkX);
         level.setInteger(Z, chunkZ);
         level.setTag(ENTITIES, new NBTTagList());
         level.setTag(TILE_ENTITIES, new NBTTagList());
-        NBTTagCompound[] sections = new NBTTagCompound[SECTIONS];
-        for (Map.Entry<RecordKey, byte[]> payload : payloads.entrySet()) {
-            RecordKey key = payload.getKey();
-            // CubicChunks saves sections above the height of a world without CubicChunks
-            if (key.sectionY() >= SECTIONS) {
-                continue;
-            }
-            switch (key.type()) {
-                case TERRAIN -> getOrCreate(sections, key.sectionY())
-                    .setByteArray(TerrainFormat.TAG, payload.getValue());
-                case CONTENTS -> mergeContents(readNbt(payload.getValue()), level, sections, key.sectionY());
-                case MANAGER_DATA -> {
-                    NBTTagCompound owner = key.sectionY() == RecordKey.WHOLE_COLUMN ? level
-                        : getOrCreate(sections, key.sectionY());
-                    mergeManagerData(key.manager(), readNbt(payload.getValue()), owner);
-                }
-                case COLUMN, MANAGER_NAMES, INDEX -> {}
-            }
-        }
         NBTTagList sectionList = new NBTTagList();
         for (int y = 0; y < SECTIONS; y++) {
-            if (sections[y] != null) {
-                sections[y].setByte(SECTION_Y, (byte) y);
-                if (!TerrainFormat.hasTerrain(sections[y])) {
-                    sections[y].setByteArray(TerrainFormat.TAG, TerrainFormat.getEmpty());
+            NBTTagCompound sectionTag = mergeSection(y, payloads);
+            for (String list : SECTION_LISTS) {
+                if (sectionTag.hasKey(list, Constants.NBT.TAG_LIST)) {
+                    NBTTagList merged = level.getTagList(list, Constants.NBT.TAG_COMPOUND);
+                    NBTTagList sectionEntries = sectionTag.getTagList(list, Constants.NBT.TAG_COMPOUND);
+                    for (int i = 0; i < sectionEntries.tagCount(); i++) {
+                        merged.appendTag(sectionEntries.getCompoundTagAt(i));
+                    }
+                    level.setTag(list, merged);
+                    sectionTag.removeTag(list);
                 }
-                sectionList.appendTag(sections[y]);
+            }
+            if (!sectionTag.hasNoTags()) {
+                sectionTag.setByte(SECTION_Y, (byte) y);
+                if (!TerrainFormat.hasTerrain(sectionTag)) {
+                    sectionTag.setByteArray(TerrainFormat.TAG, TerrainFormat.getEmpty());
+                }
+                sectionList.appendTag(sectionTag);
             }
         }
         level.setTag(SECTION_LIST, sectionList);
         return chunkTag;
     }
 
-    private static NBTTagCompound readNbt(byte[] payload) throws IOException {
-        return CompressedStreamTools.read(new DataInputStream(new ByteArrayInputStream(payload)));
+    /** Returns the tag that {@link #splitColumn} read. The payloads have at least {@link RecordKey#COLUMN}. */
+    static NBTTagCompound mergeColumn(Map<RecordKey, byte[]> payloads) throws IOException {
+        NBTTagCompound columnTag = readNbt(payloads.get(RecordKey.COLUMN));
+        NBTTagCompound level = columnTag.getCompoundTag(LEVEL);
+        columnTag.setTag(LEVEL, level);
+        for (Map.Entry<RecordKey, byte[]> payload : payloads.entrySet()) {
+            RecordKey key = payload.getKey();
+            if (key.type() == RecordType.MANAGER_DATA && key.isWholeColumn()) {
+                mergeManagerData(key.manager(), readNbt(payload.getValue()), level);
+            }
+        }
+        return columnTag;
     }
 
-    private static void mergeContents(NBTTagCompound contents, NBTTagCompound level, NBTTagCompound[] sections, int y) {
-        for (String key : new ArrayList<>(getKeys(contents))) {
+    /**
+     * Returns the tag that {@link #splitSection} read, from the payloads of the section at {@code sectionY} in its
+     * zone. A section without a terrain record doesn't have {@link TerrainFormat#TAG}, and a section without records
+     * has no tags.
+     */
+    static NBTTagCompound mergeSection(int sectionY, Map<RecordKey, byte[]> payloads) throws IOException {
+        NBTTagCompound sectionTag = new NBTTagCompound();
+        for (Map.Entry<RecordKey, byte[]> payload : payloads.entrySet()) {
+            RecordKey key = payload.getKey();
+            if (key.sectionY() != sectionY) {
+                continue;
+            }
+            switch (key.type()) {
+                case TERRAIN -> sectionTag.setByteArray(TerrainFormat.TAG, payload.getValue());
+                case CONTENTS -> mergeContents(readNbt(payload.getValue()), sectionTag);
+                case MANAGER_DATA -> mergeManagerData(key.manager(), readNbt(payload.getValue()), sectionTag);
+                case COLUMN, MANAGER_NAMES, INDEX -> {}
+            }
+        }
+        return sectionTag;
+    }
+
+    private static void mergeContents(NBTTagCompound contents, NBTTagCompound sectionTag) {
+        for (String key : getKeys(contents)) {
             if (key.equals(SECTION_TAGS)) {
                 NBTTagCompound sectionTags = contents.getCompoundTag(SECTION_TAGS);
                 for (String sectionKey : getKeys(sectionTags)) {
-                    getOrCreate(sections, y).setTag(sectionKey, sectionTags.getTag(sectionKey));
+                    sectionTag.setTag(sectionKey, sectionTags.getTag(sectionKey));
                 }
             } else {
-                NBTTagList merged = level.getTagList(key, Constants.NBT.TAG_COMPOUND);
-                NBTTagList sectionList = contents.getTagList(key, Constants.NBT.TAG_COMPOUND);
-                for (int i = 0; i < sectionList.tagCount(); i++) {
-                    merged.appendTag(sectionList.getCompoundTagAt(i));
-                }
-                level.setTag(key, merged);
+                sectionTag.setTag(key, contents.getTag(key));
             }
         }
+    }
+
+    private static NBTTagCompound readNbt(byte[] payload) throws IOException {
+        return CompressedStreamTools.read(new DataInputStream(new ByteArrayInputStream(payload)));
     }
 
     private static void mergeManagerData(String manager, NBTTagCompound data, NBTTagCompound owner) {

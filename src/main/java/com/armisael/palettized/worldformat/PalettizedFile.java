@@ -21,7 +21,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
+import java.util.SortedSet;
 import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.function.LongPredicate;
 import java.util.function.Predicate;
 
 import javax.annotation.Nullable;
@@ -303,14 +306,45 @@ public final class PalettizedFile implements Closeable {
 
     /** Returns the records of the column at {@code x, z} in the file, without those of uninstalled managers. */
     public synchronized List<StoredRecord> read(int x, int z) throws IOException {
+        return read(selectInstalled(x, z, orderKey -> true));
+    }
+
+    /** Returns the records of one section of the column at {@code x, z} in the file, as {@link #read} does. */
+    public synchronized List<StoredRecord> readSection(int x, int z, int sectionY) throws IOException {
+        return read(selectInstalled(x, z, orderKey -> PalettizedFileFormat.getSectionY(orderKey) == sectionY));
+    }
+
+    /**
+     * Returns whether the section of the column at {@code x, z} in the file has a record that {@link #read} returns.
+     */
+    public synchronized boolean hasSection(int x, int z, int sectionY) {
+        return !selectInstalled(x, z, orderKey -> PalettizedFileFormat.getSectionY(orderKey) == sectionY).isEmpty();
+    }
+
+    /**
+     * Returns the y of each section of the column at {@code x, z} in the file with a record that {@link #read} returns.
+     */
+    public synchronized SortedSet<Integer> listSections(int x, int z) {
+        SortedSet<Integer> sections = new TreeSet<>();
+        for (Map.Entry<Long, RecordLocation> record : selectInstalled(x, z, orderKey -> true)) {
+            sections.add(PalettizedFileFormat.getSectionY(record.getKey()));
+        }
+        return sections;
+    }
+
+    private List<Map.Entry<Long, RecordLocation>> selectInstalled(int x, int z, LongPredicate selected) {
         List<Map.Entry<Long, RecordLocation>> records = new ArrayList<>();
         for (Map.Entry<Long, RecordLocation> record : PalettizedFileFormat
             .selectColumn(index, PalettizedFileFormat.packColumn(x, z))
             .entrySet()) {
-            if (isInstalled(record.getKey())) {
+            if (isInstalled(record.getKey()) && selected.test(record.getKey())) {
                 records.add(record);
             }
         }
+        return records;
+    }
+
+    private List<StoredRecord> read(List<Map.Entry<Long, RecordLocation>> records) throws IOException {
         records.sort(
             Comparator.comparingLong(
                 record -> record.getValue()

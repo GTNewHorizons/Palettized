@@ -11,8 +11,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Collections;
 
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.world.ChunkPosition;
+import net.minecraftforge.common.util.Constants;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -72,6 +75,30 @@ class ChunkStorageTest {
 
         assertEquals("second", readContent(storage.loadChunk(0, 0)));
         assertTrue(Files.isRegularFile(file));
+    }
+
+    /** A mod that saves by section can save sections above vanilla's height. */
+    @Test
+    void chunkSaveKeepsASectionAboveItsHeight() throws IOException {
+        final int SECTION_Y = 20;
+        ChunkStorage storage = ChunkStorage.of(folder.toFile());
+        NBTTagCompound sectionTag = new NBTTagCompound();
+        sectionTag.setInteger("population", 3);
+        storage.writeColumn(0, 0, createChunk("column"));
+        storage.writeSection(0, SECTION_Y, 0, sectionTag);
+        assertEquals("column", readContent(storage.readColumn(0, 0)));
+
+        storage.writeChunk(0, 0, createChunk("chunk"));
+
+        assertEquals(sectionTag, storage.readSection(0, SECTION_Y, 0));
+        assertEquals(Collections.singletonList(new ChunkPosition(0, SECTION_Y, 0)), storage.listSections());
+        NBTTagCompound chunkTag = storage.loadChunk(0, 0);
+        assertEquals("chunk", readContent(chunkTag));
+        assertEquals(
+            0,
+            chunkTag.getCompoundTag("Level")
+                .getTagList("Sections", Constants.NBT.TAG_COMPOUND)
+                .tagCount());
     }
 
     private static String readContent(NBTTagCompound chunkTag) {

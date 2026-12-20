@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 import net.minecraft.world.ChunkCoordIntPair;
+import net.minecraft.world.ChunkPosition;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -88,6 +89,57 @@ class PalettizedFolderTest {
 
         assertEquals(Collections.singletonList(RecordKey.COLUMN), readKeys("r.0.2.palettized"));
         assertEquals(Collections.singletonList(terrain), readKeys("z.0.0.2.palettized"));
+    }
+
+    /** A mod can save a column and each of its sections on their own, at any height. */
+    @Test
+    void sectionIsSavedInTheZoneOfItsHeight() throws IOException {
+        final int HIGH_SECTION = 35;
+        final int LOW_SECTION = -1;
+        palettizedFolder.writeColumn(5, 70, Collections.singletonMap(RecordKey.COLUMN, new byte[] { 1 }), key -> true);
+        Map<RecordKey, byte[]> high = new HashMap<>();
+        high.put(RecordKey.createTerrain(3), new byte[] { 2 });
+        high.put(RecordKey.createContents(3), new byte[] { 3 });
+        palettizedFolder.writeSection(5, HIGH_SECTION, 70, high);
+        RecordKey low = RecordKey.createContents(31);
+        palettizedFolder.writeSection(5, LOW_SECTION, 70, Collections.singletonMap(low, new byte[] { 4 }));
+        // the section next to it in the zone stays
+        palettizedFolder.writeSection(
+            5,
+            HIGH_SECTION + 1,
+            70,
+            Collections.singletonMap(RecordKey.createTerrain(4), new byte[] { 5 }));
+        high.remove(RecordKey.createContents(3));
+        palettizedFolder.writeSection(5, HIGH_SECTION, 70, high);
+        palettizedFolder.close();
+
+        assertEquals(Collections.singletonList(RecordKey.createTerrain(3)), readSectionKeys(HIGH_SECTION));
+        assertEquals(Collections.singletonList(low), readSectionKeys(LOW_SECTION));
+        assertFalse(palettizedFolder.hasSection(5, 3, 70));
+        assertTrue(palettizedFolder.hasSection(5, LOW_SECTION, 70));
+        assertTrue(Files.exists(folderPath.resolve("z.0.1.2.palettized")));
+        assertTrue(Files.exists(folderPath.resolve("z.0.-1.2.palettized")));
+        assertEquals(
+            new HashSet<>(
+                Arrays.asList(
+                    new ChunkPosition(5, HIGH_SECTION, 70),
+                    new ChunkPosition(5, HIGH_SECTION + 1, 70),
+                    new ChunkPosition(5, LOW_SECTION, 70))),
+            new HashSet<>(palettizedFolder.listSections()));
+        assertEquals(
+            Collections.singletonList(RecordKey.COLUMN),
+            palettizedFolder.read(5, 70)
+                .stream()
+                .map(StoredRecord::key)
+                .collect(Collectors.toList()));
+        palettizedFolder.close();
+    }
+
+    private List<RecordKey> readSectionKeys(int sectionY) throws IOException {
+        return palettizedFolder.readSection(5, sectionY, 70)
+            .stream()
+            .map(StoredRecord::key)
+            .collect(Collectors.toList());
     }
 
     private List<RecordKey> readKeys(String fileName) throws IOException {

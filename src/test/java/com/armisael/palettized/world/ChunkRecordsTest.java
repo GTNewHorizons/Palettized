@@ -78,6 +78,36 @@ class ChunkRecordsTest {
         assertEquals(new HashSet<>(Arrays.asList(RecordKey.createContents(0))), changed);
     }
 
+    /** A section that is saved with its chunk reads the same as one that is saved on its own. */
+    @Test
+    void sectionOfAChunkEqualsTheSectionSavedAlone() throws IOException {
+        NBTTagCompound chunkTag = createChunk();
+        NBTTagCompound level = chunkTag.getCompoundTag("Level");
+        NBTTagCompound sectionTag = (NBTTagCompound) level.getTagList("Sections", Constants.NBT.TAG_COMPOUND)
+            .getCompoundTagAt(1)
+            .copy();
+        sectionTag.removeTag("Y");
+        NBTTagList tileEntities = new NBTTagList();
+        tileEntities.appendTag(createBlockTag(64));
+        tileEntities.appendTag(createBlockTag(79));
+        sectionTag.setTag("TileEntities", tileEntities);
+        sectionTag.setTag("TileTicks", level.getTag("TileTicks"));
+        NBTTagCompound original = (NBTTagCompound) sectionTag.copy();
+
+        Map<RecordKey, byte[]> payloads = ChunkRecords.splitSection(4, sectionTag, MANAGERS);
+
+        assertEquals(original, sectionTag);
+        assertEquals(original, ChunkRecords.mergeSection(4, payloads));
+        assertEquals(original, ChunkRecords.mergeSection(4, ChunkRecords.split(chunkTag, MANAGERS)));
+        assertEquals(
+            new HashSet<>(
+                Arrays.asList(
+                    RecordKey.createTerrain(4),
+                    RecordKey.createContents(4),
+                    RecordKey.createManagerData("mod:section", 4))),
+            payloads.keySet());
+    }
+
     /** A section of air in full skylight reads as a missing section, unless it has other data. */
     @Test
     void emptySectionIsNotSaved() throws IOException {

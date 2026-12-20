@@ -17,6 +17,7 @@ import javax.annotation.Nullable;
 
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.world.ChunkCoordIntPair;
+import net.minecraft.world.ChunkPosition;
 import net.minecraft.world.chunk.storage.AnvilChunkLoader;
 import net.minecraft.world.storage.ThreadedFileIOBase;
 
@@ -46,6 +47,8 @@ public final class ChunkStorage {
     private final PalettizedFolder palettizedFolder;
     // true from the end of a world save until its last chunk is written
     private final AtomicBoolean saveEnded = new AtomicBoolean();
+    // a mod that saves by column and section doesn't queue chunks for the file IO thread
+    private volatile boolean hasSectionSaves;
     // the positions of chunks whose file couldn't be read. The game generates such a chunk again, and a save of the
     // generated chunk would replace the chunk in the file
     private final Set<Long> unreadChunks = ConcurrentHashMap.newKeySet();
@@ -121,9 +124,11 @@ public final class ChunkStorage {
 
     @Nullable
     private NBTTagCompound mergeRecords(int chunkX, int chunkZ, List<StoredRecord> records) throws IOException {
-        if (records.isEmpty()) {
-            return null;
-        }
+        return records.isEmpty() ? null : ChunkRecords.merge(chunkX, chunkZ, decompress(chunkX, chunkZ, records));
+    }
+
+    /** A damaged record is logged and left out, except the {@link RecordKey#COLUMN} record. */
+    private Map<RecordKey, byte[]> decompress(int chunkX, int chunkZ, List<StoredRecord> records) throws IOException {
         Map<RecordKey, byte[]> payloads = new LinkedHashMap<>();
         for (StoredRecord record : records) {
             try {
@@ -142,7 +147,7 @@ public final class ChunkStorage {
                     exception);
             }
         }
-        return ChunkRecords.merge(chunkX, chunkZ, payloads);
+        return payloads;
     }
 
     /**
@@ -186,9 +191,83 @@ public final class ChunkStorage {
         return palettizedFolder.listChunks();
     }
 
+    /**
+     * Returns the NBT of the whole column that {@link #writeColumn} or {@link #writeChunk} wrote, or null when no chunk
+     * is saved at the position. The NBT doesn't have sections, entities, tile entities or tile ticks.
+     *
+     * @throws IOException if the file can't be read, or the {@link RecordKey#COLUMN} record is damaged
+     */
+    @Nullable
+    public NBTTagCompound readColumn(int chunkX, int chunkZ) throws IOException {
+        List<StoredRecord> records = palettizedFolder.readColumn(chunkX, chunkZ);
+        return records.isEmpty() ? null : ChunkRecords.mergeColumn(decompress(chunkX, chunkZ, records));
+    }
+
+    /**
+     * Writes the NBT of a whole column, which makes a chunk saved at the position. {@code Level.Sections} and the
+     * entities, the tile entities and the tile ticks in {@code Level} aren't written.
+     */
+    public void writeColumn(int chunkX, int chunkZ, NBTTagCompound columnTag) throws IOException {
+        hasSectionSaves = true;
+        palettizedFolder.writeColumn(
+            chunkX,
+            chunkZ,
+            ChunkRecords.splitColumn(columnTag, DataRegistry.getRegisteredManagers()),
+            key -> true);
+    }
+
+    /** @param sectionY the section's y in the world. A world of vanilla's height has the sections 0 to 15 */
+    public boolean hasSection(int sectionX, int sectionY, int sectionZ) throws IOException {
+        return palettizedFolder.hasSection(sectionX, sectionY, sectionZ);
+    }
+
+    /**
+     * Returns the NBT of one section in the layout of {@link #writeSection}, or null when the section isn't saved. A
+     * section of air in full skylight doesn't have the tag {@code Palettized}. A damaged record is logged and left out.
+     *
+     * @param sectionY the section's y in the world
+     */
+    @Nullable
+    public NBTTagCompound readSection(int sectionX, int sectionY, int sectionZ) throws IOException {
+        List<StoredRecord> records = palettizedFolder.readSection(sectionX, sectionY, sectionZ);
+        return records.isEmpty() ? null
+            : ChunkRecords
+                .mergeSection(PalettizedFolder.getSectionInZone(sectionY), decompress(sectionX, sectionZ, records));
+    }
+
+    /**
+     * Writes the NBT of one section, and replaces what was saved of the section.
+     *
+     * @param sectionY   the section's y in the world
+     * @param sectionTag a tag as in {@code Level.Sections}, which can also have the {@code Entities}, the
+     *                   {@code TileEntities} and the {@code TileTicks} of the section. The terrain is read from the tag
+     *                   {@code Palettized}
+     */
+    public void writeSection(int sectionX, int sectionY, int sectionZ, NBTTagCompound sectionTag) throws IOException {
+        hasSectionSaves = true;
+        palettizedFolder.writeSection(
+            sectionX,
+            sectionY,
+            sectionZ,
+            ChunkRecords.splitSection(
+                PalettizedFolder.getSectionInZone(sectionY),
+                sectionTag,
+                DataRegistry.getRegisteredManagers()));
+    }
+
+    /** Returns the position of each saved section. */
+    public List<ChunkPosition> listSections() throws IOException {
+        return palettizedFolder.listSections();
+    }
+
     /** Flushes the files of the loader's dimension once the file IO thread has written the chunks of this save. */
     public static void endSave(AnvilChunkLoader loader) {
-        of(loader.chunkSaveLocation).saveEnded.set(true);
+        ChunkStorage storage = of(loader.chunkSaveLocation);
+        if (storage.hasSectionSaves) {
+            storage.finishSave();
+            return;
+        }
+        storage.saveEnded.set(true);
         // a save without a changed chunk doesn't queue the loader
         ThreadedFileIOBase.threadedIOInstance.queueIO(loader);
     }
@@ -196,11 +275,15 @@ public final class ChunkStorage {
     /** Finishes a save that {@link #endSave} ended. Call when no chunk of the dimension waits for its save. */
     public void onQueueEmpty() {
         if (saveEnded.getAndSet(false)) {
-            MAINTENANCE.execute(() -> {
-                retryFailedSaves();
-                palettizedFolder.finishSave();
-            });
+            finishSave();
         }
+    }
+
+    private void finishSave() {
+        MAINTENANCE.execute(() -> {
+            retryFailedSaves();
+            palettizedFolder.finishSave();
+        });
     }
 
     private void retryFailedSaves() {
