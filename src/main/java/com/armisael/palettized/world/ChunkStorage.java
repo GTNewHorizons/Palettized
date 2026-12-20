@@ -2,6 +2,7 @@ package com.armisael.palettized.world;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.Collections;
@@ -318,12 +319,32 @@ public final class ChunkStorage {
         return palettizedFolder.listSections();
     }
 
-    /** Flushes the files of the loader's dimension once the file IO thread has written the chunks of this save. */
+    /** Forces each finished write to disk, and waits until that is done. */
+    public void flush() throws IOException {
+        try {
+            // a flush that the thread runs already could have taken a file whose bytes aren't on disk yet
+            MAINTENANCE.submit(() -> {
+                palettizedFolder.flush();
+                return null;
+            })
+                .get();
+        } catch (ExecutionException exception) {
+            throw new IOException("Files of " + dimensionFolder + " can't be flushed", exception.getCause());
+        } catch (InterruptedException exception) {
+            Thread.currentThread()
+                .interrupt();
+            throw new InterruptedIOException("Flush of " + dimensionFolder + " was interrupted");
+        }
+    }
+
+    /**
+     * Flushes the files of the loader's dimension once the file IO thread has written the chunks of this save. A
+     * dimension with column or section saves is also flushed now.
+     */
     public static void endSave(AnvilChunkLoader loader) {
         ChunkStorage storage = of(loader.chunkSaveLocation);
         if (storage.hasSectionSaves) {
             storage.finishSave();
-            return;
         }
         storage.saveEnded.set(true);
         // a save without a changed chunk doesn't queue the loader

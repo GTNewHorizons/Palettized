@@ -1,5 +1,6 @@
 package com.armisael.palettized.section;
 
+import java.nio.BufferOverflowException;
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -44,14 +45,22 @@ public final class TerrainFormat {
     }
 
     static byte[] encode(Terrain<?> terrain, StateCodec states) {
-        ByteBuffer buffer = ByteBuffer.allocate(MAX_BYTES)
-            .order(ByteOrder.LITTLE_ENDIAN);
-        PalettizedArrayCodec.writePacket(terrain.states(), states, buffer);
-        putLight(terrain.blockLight(), buffer);
-        if (terrain.skyLight() != null) {
-            putLight(terrain.skyLight(), buffer);
+        int capacity = MAX_BYTES;
+        while (true) {
+            ByteBuffer buffer = ByteBuffer.allocate(capacity)
+                .order(ByteOrder.LITTLE_ENDIAN);
+            try {
+                PalettizedArrayCodec.writePacket(terrain.states(), states, buffer);
+                putLight(terrain.blockLight(), buffer);
+                if (terrain.skyLight() != null) {
+                    putLight(terrain.skyLight(), buffer);
+                }
+                return Arrays.copyOf(buffer.array(), buffer.position());
+            } catch (BufferOverflowException exception) {
+                // `MAX_BYTES` fits a state with one saved value, and a state can have `StateCodec.MAX_SAVED_VALUES`
+                capacity *= 2;
+            }
         }
-        return Arrays.copyOf(buffer.array(), buffer.position());
     }
 
     private static void putLight(byte[] lightBytes, ByteBuffer buffer) {

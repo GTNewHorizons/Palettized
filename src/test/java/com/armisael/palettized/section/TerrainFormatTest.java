@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.Random;
 import java.util.stream.Stream;
 
@@ -76,6 +77,50 @@ class TerrainFormatTest {
             return 0;
         }
         return SectionLight.findSingleValue(light) >= 0 ? 1 : 1 + SectionLight.BYTES;
+    }
+
+    /** A section of 4,096 states with 8 saved values each takes more bytes than a section's part of a chunk packet. */
+    @Test
+    void terrainLargerThanAPacketReadsBack() {
+        int[] values = new int[PalettizedSection.SIZE];
+        Arrays.setAll(values, i -> i);
+        StateCodec states = new SavedValueStates();
+        byte[] light = SectionLight.getFilledBytes(0);
+
+        byte[] bytes = TerrainFormat.encode(new Terrain<>(PalettizedArray.copyOf(values, null), light, light), states);
+        Terrain<?> read = TerrainFormat.decode(bytes, states, null);
+
+        assertTrue(bytes.length > PalettizedSectionFormat.MAX_SECTION_PACKET_BYTES + SectionLight.BYTES * 2);
+        assertArrayEquals(values, TestSections.decodeBlockIds(states, read.states()));
+    }
+
+    /** A state for each block ID, with saved values that take 5 bytes each. The value of a state is its block ID. */
+    private static final class SavedValueStates implements StateCodec {
+
+        private static final int SAVED_VALUES = 8;
+
+        @Override
+        public int getBlockId(int value) {
+            return value;
+        }
+
+        @Override
+        public int getMetadata(int value) {
+            return 0;
+        }
+
+        @Override
+        public int[] getSavedNumbers(int value) {
+            int[] savedNumbers = new int[SAVED_VALUES];
+            Arrays.fill(savedNumbers, Integer.MAX_VALUE - value);
+            return savedNumbers;
+        }
+
+        @Override
+        public int getValue(int blockId, int metadata, int[] savedNumbers) {
+            assertArrayEquals(getSavedNumbers(blockId), savedNumbers);
+            return blockId;
+        }
     }
 
     /**

@@ -104,7 +104,7 @@ public final class PalettizedChunks {
 
     /**
      * Returns the NBT of a saved section in the layout of {@link #writeSection}. A section of air in full skylight
-     * doesn't have the tag {@code Palettized}.
+     * doesn't have the tag {@code Palettized}. The NBT doesn't have the tag {@code Y}.
      *
      * @return {@code null} when the section isn't saved
      */
@@ -154,5 +154,15 @@ public final class PalettizedChunks {
     public static List<ChunkPosition> listSections(File dimensionFolder) throws IOException {
         return ChunkStorage.of(dimensionFolder)
             .listSections();
+    }
+
+    /**
+     * Forces the columns and the sections that were written before this call to disk, and waits until that is done.
+     * Palettized also does this without a wait when a save of the world ends, so only a mod that needs the wait calls
+     * this method.
+     */
+    public static void flush(File dimensionFolder) throws IOException {
+        ChunkStorage.of(dimensionFolder)
+            .flush();
     }
 }

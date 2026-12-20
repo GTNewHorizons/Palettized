@@ -349,6 +349,13 @@ public final class PalettizedFolder {
         return open.file;
     }
 
+    /** Forces the changed files to disk. */
+    public void flush() throws IOException {
+        for (OpenFile opened : copyOpenFiles()) {
+            opened.file.flush();
+        }
+    }
+
     /**
      * Forces the changed files to disk after a save of the world, compacts one file that is due, and closes the files
      * that are no longer in use. A file that fails is logged, and stays in use.
