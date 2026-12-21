@@ -12,7 +12,12 @@ public record StoredRecord(RecordKey key, ZstdFrame frame, long hash) {
 
     /** @throws IOException if the record is damaged */
     public byte[] decompress() throws IOException {
-        return decompress(frame.bytes, frame.rawLength, hash);
+        byte[] payload = decompress(frame.bytes, frame.rawLength, hash);
+        if (key.type() == RecordType.LOCAL_COLUMN) {
+            return LocalColumn.decode(payload)
+                .get(key.sectionY());
+        }
+        return payload;
     }
 
     static byte[] decompress(byte[] frame, int rawLength, long hash) throws IOException {

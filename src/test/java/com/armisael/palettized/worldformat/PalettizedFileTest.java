@@ -202,15 +202,37 @@ class PalettizedFileTest {
     @Test
     void recordOutsideTheSaveStays() throws IOException {
         final int REPLACED_SECTIONS = 16;
-        RecordKey below = RecordKey.createTerrain(REPLACED_SECTIONS - 1);
         RecordKey above = RecordKey.createTerrain(REPLACED_SECTIONS);
+        RecordKey tagsAbove = RecordKey.createSectionTags(REPLACED_SECTIONS);
         Map<RecordKey, byte[]> payloads = new HashMap<>();
-        payloads.put(below, new byte[] { 1 });
+        payloads.put(RecordKey.createTerrain(REPLACED_SECTIONS - 1), new byte[] { 1 });
+        payloads.put(RecordKey.createSectionTags(REPLACED_SECTIONS - 1), new byte[] { 1 });
         payloads.put(above, new byte[] { 2 });
+        payloads.put(tagsAbove, new byte[] { 2 });
         try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
             palettizedFile.write(0, 0, payloads, key -> true);
             palettizedFile.write(0, 0, Collections.emptyMap(), key -> key.sectionY() < REPLACED_SECTIONS);
-            assertEquals(Collections.singleton(above), readPayloads(palettizedFile, 0, 0).keySet());
+            assertEquals(new HashSet<>(Arrays.asList(above, tagsAbove)), readPayloads(palettizedFile, 0, 0).keySet());
+        }
+    }
+
+    /** A damaged local column doesn't read as missing sections. Reads throw until the next write of the column. */
+    @Test
+    void damagedLocalColumnIsNotMissing() throws IOException {
+        Map<RecordKey, byte[]> tags = Collections.singletonMap(RecordKey.createSectionTags(3), new byte[] { 1 });
+        try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
+            palettizedFile.write(0, 0, tags, key -> true);
+        }
+        byte[] file = Files.readAllBytes(path);
+        // damage the first byte of the local column's payload
+        file[PalettizedFileFormat.HEADER_BYTES + PalettizedFileFormat.BATCH_HEADER_BYTES
+            + PalettizedFileFormat.RECORD_HEADER_BYTES] ^= 0x55;
+        Files.write(path, file);
+        try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
+            assertThrows(IOException.class, () -> palettizedFile.read(0, 0));
+            assertThrows(IOException.class, () -> palettizedFile.hasSection(0, 0, 3));
+            palettizedFile.write(0, 0, tags, key -> true);
+            assertEquals(tags.keySet(), readPayloads(palettizedFile, 0, 0).keySet());
         }
     }
 
@@ -290,6 +312,7 @@ class PalettizedFileTest {
             for (int y : new int[] { 0, random.nextInt(SECTIONS), SECTIONS - 1 }) {
                 keys.add(RecordKey.createTerrain(y));
                 keys.add(RecordKey.createContents(y));
+                keys.add(RecordKey.createSectionTags(y));
                 keys.add(RecordKey.createManagerData(MANAGERS[random.nextInt(MANAGERS.length)], y));
             }
         } else {
@@ -370,7 +393,22 @@ class PalettizedFileTest {
                             .put(payload.getKey(), payload.getValue());
                     }
                 }
+                // the tags of a column are one record, so a later save has the tags of a skipped batch too
+                if (!selectTags(old).equals(selectTags(changed))) {
+                    columns.get(i)
+                        .keySet()
+                        .removeIf(key -> key.type() == RecordType.LOCAL_COLUMN);
+                    columns.get(i)
+                        .putAll(selectTags(changed));
+                }
             }
+        }
+
+        private static Map<RecordKey, byte[]> selectTags(Map<RecordKey, byte[]> payloads) {
+            Map<RecordKey, byte[]> tags = new HashMap<>(payloads);
+            tags.keySet()
+                .removeIf(key -> key.type() != RecordType.LOCAL_COLUMN);
+            return tags;
         }
 
         void check(PalettizedFile palettizedFile) throws IOException {
@@ -384,6 +422,13 @@ class PalettizedFileTest {
                     assertArrayEquals(payload.getValue(), read.get(payload.getKey()));
                 }
                 assertEquals(expected.containsKey(RecordKey.COLUMN), palettizedFile.hasColumn(x, z));
+                if (hasSections) {
+                    Set<Integer> sections = new HashSet<>();
+                    for (RecordKey key : expected.keySet()) {
+                        sections.add(key.sectionY());
+                    }
+                    assertEquals(sections, palettizedFile.listSections(x, z));
+                }
             }
         }
     }

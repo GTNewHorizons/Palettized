@@ -10,7 +10,8 @@ public enum RecordType {
     CONTENTS(3),
     MANAGER_DATA(4),
     MANAGER_NAMES(5),
-    INDEX(6);
+    INDEX(6),
+    LOCAL_COLUMN(7);
 
     private final int code;
 

@@ -25,7 +25,8 @@ import com.google.common.hash.Hashing;
  *
  * A record without a payload deletes its key. A hash is the first 64 bits of murmur3_128. From the high bits, a key is
  * x in 5 bits, z in 5 bits, an unused bit, the section's y in 5 bits, and the manager's position in the manager names
- * in 16 bits. The records of a file are all of sections, or all of whole columns, whose y bits are 0.
+ * in 16 bits. The records of a file are all of sections, or all of whole columns, whose y bits are 0. The
+ * y bits of a {@link LocalColumn} are 0 too.
  */
 final class PalettizedFileFormat {
 
@@ -87,6 +88,10 @@ final class PalettizedFileFormat {
         return (long) column << ORDER_COLUMN_SHIFT | (long) type.getCode() << COLUMN_SHIFT
             | sectionY << SECTION_SHIFT
             | manager;
+    }
+
+    static long packLocalColumnKey(int column) {
+        return packOrderKey(column, RecordType.LOCAL_COLUMN, 0, 0);
     }
 
     static long toOrderKey(RecordType type, int key) {

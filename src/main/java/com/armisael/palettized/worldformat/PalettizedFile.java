@@ -13,6 +13,7 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -70,6 +71,8 @@ public final class PalettizedFile implements Closeable {
     private long closingBytes;
     private boolean needsIndex;
     private boolean needsFlush;
+    // the y of each section with tags, by column. A write removes the entry of the column
+    private final Map<Integer, Set<Integer>> localSections = new HashMap<>();
     private volatile boolean closed;
 
     private PalettizedFile(Path path, boolean hasSections, Set<String> installedManagers) throws IOException {
@@ -310,9 +313,52 @@ public final class PalettizedFile implements Closeable {
             PalettizedFileFormat.packOrderKey(PalettizedFileFormat.packColumn(x, z), RecordType.COLUMN, 0, 0));
     }
 
-    /** Returns the records of the column at {@code x, z} in the file, without those of uninstalled managers. */
+    /**
+     * Returns the records of the column at {@code x, z} in the file, without those of uninstalled managers. A
+     * {@link LocalColumn} is split into one record for each section that has tags.
+     *
+     * @throws IOException if the file can't be read, or the {@link LocalColumn} of a section is damaged
+     */
     public synchronized List<StoredRecord> read(int x, int z) throws IOException {
-        return new ArrayList<>(readByOrderKey(selectInstalled(x, z, orderKey -> true)).values());
+        List<StoredRecord> records = new ArrayList<>(readByOrderKey(selectInstalled(x, z, orderKey -> true)).values());
+        int column = PalettizedFileFormat.packColumn(x, z);
+        Set<Integer> sections = findLocalSections(column);
+        if (!sections.isEmpty()) {
+            StoredRecord localColumn = readLocalColumn(column);
+            for (int y : sections) {
+                records.add(createTagsRecord(localColumn, y));
+            }
+        }
+        return records;
+    }
+
+    /** Returns the y of each section with tags in the column's {@link LocalColumn}. */
+    private Set<Integer> findLocalSections(int column) throws IOException {
+        if (!index.containsKey(PalettizedFileFormat.packLocalColumnKey(column))) {
+            return Collections.emptySet();
+        }
+        Set<Integer> sections = localSections.get(column);
+        if (sections == null) {
+            sections = decodeLocalColumn(readLocalColumn(column)).keySet();
+            localSections.put(column, new TreeSet<>(sections));
+        }
+        return sections;
+    }
+
+    private StoredRecord readLocalColumn(int column) throws IOException {
+        long orderKey = PalettizedFileFormat.packLocalColumnKey(column);
+        List<Map.Entry<Long, RecordLocation>> record = new ArrayList<>();
+        record.add(new AbstractMap.SimpleImmutableEntry<>(orderKey, index.get(orderKey)));
+        return readByOrderKey(record).get(orderKey);
+    }
+
+    private static SortedMap<Integer, byte[]> decodeLocalColumn(StoredRecord localColumn) throws IOException {
+        StoredRecord.ZstdFrame frame = localColumn.frame();
+        return LocalColumn.decode(StoredRecord.decompress(frame.bytes, frame.rawLength, localColumn.hash()));
+    }
+
+    private static StoredRecord createTagsRecord(StoredRecord localColumn, int sectionY) {
+        return new StoredRecord(RecordKey.createSectionTags(sectionY), localColumn.frame(), localColumn.hash());
     }
 
     /**
@@ -346,6 +392,7 @@ public final class PalettizedFile implements Closeable {
      *
      * @param sections the x and the z in the file and the y in the zone of each section
      * @return the records by the position in {@code sections}
+     * @throws IOException if the file can't be read, or the {@link LocalColumn} of a section is damaged
      */
     public synchronized Map<ChunkPosition, List<StoredRecord>> readSections(Collection<ChunkPosition> sections)
         throws IOException {
@@ -368,37 +415,58 @@ public final class PalettizedFile implements Closeable {
             sectionRecords.computeIfAbsent(section, key -> new ArrayList<>())
                 .add(record.getValue());
         }
+
+        Map<Integer, StoredRecord> localColumns = new HashMap<>();
+        for (ChunkPosition section : sections) {
+            int column = PalettizedFileFormat.packColumn(section.chunkPosX, section.chunkPosZ);
+            if (!findLocalSections(column).contains(section.chunkPosY)) {
+                continue;
+            }
+            StoredRecord localColumn = localColumns.get(column);
+            if (localColumn == null) {
+                localColumn = readLocalColumn(column);
+                localColumns.put(column, localColumn);
+            }
+            sectionRecords.computeIfAbsent(section, key -> new ArrayList<>())
+                .add(createTagsRecord(localColumn, section.chunkPosY));
+        }
         return sectionRecords;
     }
 
     /**
      * Returns whether the section of the column at {@code x, z} in the file has a record that {@link #read} returns.
      */
-    public synchronized boolean hasSection(int x, int z, int sectionY) {
-        return !selectInstalled(x, z, orderKey -> PalettizedFileFormat.getSectionY(orderKey) == sectionY).isEmpty();
+    public synchronized boolean hasSection(int x, int z, int sectionY) throws IOException {
+        return !selectInstalled(x, z, orderKey -> PalettizedFileFormat.getSectionY(orderKey) == sectionY).isEmpty()
+            || findLocalSections(PalettizedFileFormat.packColumn(x, z)).contains(sectionY);
     }
 
     /**
      * Returns the y of each section of the column at {@code x, z} in the file with a record that {@link #read} returns.
      */
-    public synchronized SortedSet<Integer> listSections(int x, int z) {
-        SortedSet<Integer> sections = new TreeSet<>();
+    public synchronized SortedSet<Integer> listSections(int x, int z) throws IOException {
+        SortedSet<Integer> sections = new TreeSet<>(findLocalSections(PalettizedFileFormat.packColumn(x, z)));
         for (Map.Entry<Long, RecordLocation> record : selectInstalled(x, z, orderKey -> true)) {
             sections.add(PalettizedFileFormat.getSectionY(record.getKey()));
         }
         return sections;
     }
 
+    /** Returns the selected records of the column without its {@link LocalColumn}. */
     private List<Map.Entry<Long, RecordLocation>> selectInstalled(int x, int z, LongPredicate selected) {
         List<Map.Entry<Long, RecordLocation>> records = new ArrayList<>();
         for (Map.Entry<Long, RecordLocation> record : PalettizedFileFormat
             .selectColumn(index, PalettizedFileFormat.packColumn(x, z))
             .entrySet()) {
-            if (isInstalled(record.getKey()) && selected.test(record.getKey())) {
+            if (isInstalled(record.getKey()) && !isLocalColumn(record.getKey()) && selected.test(record.getKey())) {
                 records.add(record);
             }
         }
         return records;
+    }
+
+    private static boolean isLocalColumn(long orderKey) {
+        return PalettizedFileFormat.getTypeCode(orderKey) == RecordType.LOCAL_COLUMN.getCode();
     }
 
     /** Returns the records by order key, in their order in the file. */
@@ -489,6 +557,9 @@ public final class PalettizedFile implements Closeable {
         }
         if (!batch.isEmpty()) {
             append(batch, names);
+            for (ColumnWrite write : writes) {
+                localSections.remove(PalettizedFileFormat.packColumn(write.x(), write.z()));
+            }
         }
     }
 
@@ -501,6 +572,9 @@ public final class PalettizedFile implements Closeable {
                 String expected = hasSections ? "a section" : "a whole column";
                 throw new IllegalArgumentException(key + " in " + path + " (expected a record of " + expected + ")");
             }
+            if (key.type() == RecordType.LOCAL_COLUMN) {
+                continue;
+            }
             int manager = key.manager() != null ? names.indexOf(key.manager()) : 0;
             int sectionY = hasSections ? key.sectionY() : 0;
             long orderKey = PalettizedFileFormat.packOrderKey(column, key.type(), manager, sectionY);
@@ -512,11 +586,60 @@ public final class PalettizedFile implements Closeable {
         }
         for (long orderKey : PalettizedFileFormat.selectColumn(index, column)
             .keySet()) {
+            if (isLocalColumn(orderKey)) {
+                continue;
+            }
             RecordKey key = toRecordKey(orderKey);
             if (isInstalled(orderKey) && write.replaced()
                 .test(key) && !payloads.containsKey(key)) {
                 batch.addDeletion(orderKey);
             }
+        }
+        addLocalColumn(write, batch);
+    }
+
+    /** Adds a {@link LocalColumn} with the tags of the write, and the current tags that the write doesn't replace. */
+    private void addLocalColumn(ColumnWrite write, BatchWriter batch) throws IOException {
+        int column = PalettizedFileFormat.packColumn(write.x(), write.z());
+        long orderKey = PalettizedFileFormat.packLocalColumnKey(column);
+        RecordLocation current = index.get(orderKey);
+        SortedMap<Integer, byte[]> tags = new TreeMap<>();
+        boolean isDamaged = false;
+        if (current != null) {
+            StoredRecord localColumn = readLocalColumn(column);
+            try {
+                tags = decodeLocalColumn(localColumn);
+            } catch (IOException exception) {
+                isDamaged = true;
+                Palettized.LOG.error("file.tags.lost file={} x={} z={}", path, write.x(), write.z(), exception);
+            }
+            tags.keySet()
+                .removeIf(
+                    y -> write.replaced()
+                        .test(RecordKey.createSectionTags(y)));
+        }
+        for (Map.Entry<RecordKey, byte[]> payload : write.payloads()
+            .entrySet()) {
+            if (payload.getKey()
+                .type() == RecordType.LOCAL_COLUMN) {
+                tags.put(
+                    payload.getKey()
+                        .sectionY(),
+                    payload.getValue());
+            }
+        }
+
+        if (tags.isEmpty()) {
+            if (current != null) {
+                batch.addDeletion(orderKey);
+            }
+            return;
+        }
+        byte[] payload = LocalColumn.encode(tags);
+        long hash = PalettizedFileFormat.hash(payload);
+        // a damaged record can have the hash of the same tags
+        if (current == null || isDamaged || current.hash() != hash) {
+            batch.addPayload(orderKey, payload, hash);
         }
     }
 

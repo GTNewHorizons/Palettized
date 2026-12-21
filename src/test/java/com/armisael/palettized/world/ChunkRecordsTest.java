@@ -49,6 +49,7 @@ class ChunkRecordsTest {
                     RecordKey.createContents(0),
                     RecordKey.createContents(4),
                     RecordKey.createContents(15),
+                    RecordKey.createSectionTags(4),
                     RecordKey.createManagerData("mod:column", RecordKey.WHOLE_COLUMN),
                     RecordKey.createManagerData("mod:section", 4))),
             payloads.keySet());
@@ -104,6 +105,7 @@ class ChunkRecordsTest {
                 Arrays.asList(
                     RecordKey.createTerrain(4),
                     RecordKey.createContents(4),
+                    RecordKey.createSectionTags(4),
                     RecordKey.createManagerData("mod:section", 4))),
             payloads.keySet());
     }

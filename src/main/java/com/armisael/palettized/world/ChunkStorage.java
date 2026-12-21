@@ -117,7 +117,8 @@ public final class ChunkStorage {
     /**
      * Returns the NBT of the chunk, or null when the chunk isn't saved. A damaged record is logged and left out.
      *
-     * @throws IOException if the file can't be read, or the {@link RecordKey#COLUMN} record is damaged
+     * @throws IOException if the file can't be read, or the {@link RecordKey#COLUMN} record or the record with the tags
+     *                     of the sections is damaged
      */
     @Nullable
     public NBTTagCompound readChunk(int chunkX, int chunkZ) throws IOException {
@@ -258,6 +259,7 @@ public final class ChunkStorage {
      * section of air in full skylight doesn't have the tag {@code Palettized}. A damaged record is logged and left out.
      *
      * @param sectionY the section's y in the world
+     * @throws IOException if the file can't be read, or the record with the tags of the section is damaged
      */
     @Nullable
     public NBTTagCompound readSection(int sectionX, int sectionY, int sectionZ) throws IOException {

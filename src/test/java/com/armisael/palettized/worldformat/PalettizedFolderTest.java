@@ -105,7 +105,7 @@ class PalettizedFolderTest {
         high.put(RecordKey.createTerrain(3), new byte[] { 2 });
         high.put(RecordKey.createContents(3), new byte[] { 3 });
         palettizedFolder.writeSection(5, HIGH_SECTION, 70, high);
-        RecordKey low = RecordKey.createContents(31);
+        RecordKey low = RecordKey.createSectionTags(31);
         palettizedFolder.writeSection(5, LOW_SECTION, 70, Collections.singletonMap(low, new byte[] { 4 }));
         // the section next to it in the zone stays
         palettizedFolder.writeSection(

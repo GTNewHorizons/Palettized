@@ -39,8 +39,6 @@ final class ChunkRecords {
     private static final String[] SECTION_LISTS = { ENTITIES, TILE_ENTITIES, TILE_TICKS };
     private static final String ENTITY_POSITION = "Pos";
     private static final String BLOCK_Y = "y";
-    // the tags that privileged ChunkAPI managers write into a section, in the contents record of the section
-    private static final String SECTION_TAGS = "Section";
     private static final String X = "xPos";
     private static final String Z = "zPos";
     // the game doesn't read these tags
@@ -134,7 +132,7 @@ final class ChunkRecords {
 
     /**
      * @param sectionTag the tags of the section without its lists, or null
-     * @param contents   the lists of the section, or null. The other tags of the section are added to the compound
+     * @param contents   the lists of the section, or null
      */
     private static void addSection(int sectionY, @Nullable NBTTagCompound sectionTag, boolean hasTerrain,
         @Nullable NBTTagCompound contents, Set<String> managers, Map<RecordKey, byte[]> payloads) throws IOException {
@@ -150,8 +148,7 @@ final class ChunkRecords {
             tags.removeTag(SECTION_Y);
             moveManagerData(tags, managers, sectionY, payloads);
             if (!tags.hasNoTags()) {
-                contents = contents != null ? contents : new NBTTagCompound();
-                contents.setTag(SECTION_TAGS, tags);
+                payloads.put(RecordKey.createSectionTags(sectionY), writeNbt(tags));
             }
         }
         if (contents != null) {
@@ -294,7 +291,7 @@ final class ChunkRecords {
             }
             switch (key.type()) {
                 case TERRAIN -> sectionTag.setByteArray(TerrainFormat.TAG, payload.getValue());
-                case CONTENTS -> mergeContents(readNbt(payload.getValue()), sectionTag);
+                case CONTENTS, LOCAL_COLUMN -> mergeTags(readNbt(payload.getValue()), sectionTag);
                 case MANAGER_DATA -> mergeManagerData(key.manager(), readNbt(payload.getValue()), sectionTag);
                 case COLUMN, MANAGER_NAMES, INDEX -> {}
             }
@@ -302,16 +299,9 @@ final class ChunkRecords {
         return sectionTag;
     }
 
-    private static void mergeContents(NBTTagCompound contents, NBTTagCompound sectionTag) {
-        for (String key : getKeys(contents)) {
-            if (key.equals(SECTION_TAGS)) {
-                NBTTagCompound sectionTags = contents.getCompoundTag(SECTION_TAGS);
-                for (String sectionKey : getKeys(sectionTags)) {
-                    sectionTag.setTag(sectionKey, sectionTags.getTag(sectionKey));
-                }
-            } else {
-                sectionTag.setTag(key, contents.getTag(key));
-            }
+    private static void mergeTags(NBTTagCompound tags, NBTTagCompound sectionTag) {
+        for (String key : getKeys(tags)) {
+            sectionTag.setTag(key, tags.getTag(key));
         }
     }
 
