@@ -343,6 +343,29 @@ class PalettizedFolderTest {
         palettizedFolder.close();
     }
 
+    /** A file with fewer dead bytes than live bytes isn't due for a compaction while the file is in use. */
+    @Test
+    void fileWithoutUseIsCompactedBeforeTheClose() throws IOException {
+        final int SAVES = 20;
+        final int LIVE_BYTES = 1000;
+        byte[] live = new byte[LIVE_BYTES];
+        new Random(1).nextBytes(live);
+        int[] neighbor = { 1, 0 };
+        save(CHUNKS[0], live);
+        save(neighbor, new byte[] { 1 });
+        save(neighbor, new byte[] { 2 });
+        for (int save = 0; save < SAVES; save++) {
+            palettizedFolder.finishSave();
+        }
+        try (PalettizedFile file = PalettizedFile
+            .open(folderPath.resolve("r.0.0.palettized"), false, Collections.emptySet())) {
+            assertFalse(file.hasDeadRecords());
+        }
+        assertArrayEquals(live, read(CHUNKS[0]));
+        assertArrayEquals(new byte[] { 2 }, read(neighbor));
+        palettizedFolder.close();
+    }
+
     /**
      * Each read returns the records of one whole save, and the newest or a newer one than the last read, while other
      * threads save, compact and close the files.

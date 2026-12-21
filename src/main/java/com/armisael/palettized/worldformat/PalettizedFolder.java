@@ -357,8 +357,8 @@ public final class PalettizedFolder {
     }
 
     /**
-     * Forces the changed files to disk after a save of the world, compacts one file that is due, and closes the files
-     * that are no longer in use. A file that fails is logged, and stays in use.
+     * Forces the changed files to disk after a save of the world, compacts one file that is due, and compacts and
+     * closes the files that are no longer in use. A file that fails is logged, and stays in use.
      */
     public void finishSave() {
         List<OpenFile> open = copyOpenFiles();
@@ -376,7 +376,7 @@ public final class PalettizedFolder {
         }
         for (OpenFile opened : open) {
             if (finishedSaves - opened.lastUsedSave > MAX_IDLE_SAVES) {
-                closeFile(opened);
+                compactAndClose(opened);
             }
         }
     }
@@ -386,11 +386,15 @@ public final class PalettizedFolder {
         // a new world can have the folder of a deleted world
         missingFiles.clear();
         for (OpenFile opened : copyOpenFiles()) {
-            if (opened.file.hasDeadRecords()) {
-                compact(opened);
-            }
-            closeFile(opened);
+            compactAndClose(opened);
         }
+    }
+
+    private void compactAndClose(OpenFile opened) {
+        if (opened.file.hasDeadRecords()) {
+            compact(opened);
+        }
+        closeFile(opened);
     }
 
     private synchronized List<OpenFile> copyOpenFiles() {
