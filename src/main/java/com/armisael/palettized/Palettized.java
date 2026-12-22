@@ -36,7 +36,7 @@ import cpw.mods.fml.relauncher.Side;
 public class Palettized {
 
     public static final String MODID = "palettized";
-    public static final Logger LOG = LogManager.getLogger(MODID);
+    public static final Logger LOG = LogManager.getLogger("Palettized");
 
     // the chunk and block change packets of both sides are in Palettized's format, and FML accepts a server without
     // the mod by default
