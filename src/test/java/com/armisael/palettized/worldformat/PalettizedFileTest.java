@@ -236,6 +236,29 @@ class PalettizedFileTest {
         }
     }
 
+    /** A save keeps the tags of the other sections in the column. When reading those tags fails, the save fails too. */
+    @Test
+    void failedReadDoesNotDropTheTagsOfOtherSections() throws IOException {
+        RecordKey saved = RecordKey.createSectionTags(3);
+        Map<RecordKey, byte[]> tags = new HashMap<>();
+        tags.put(saved, new byte[] { 1 });
+        tags.put(RecordKey.createSectionTags(4), new byte[] { 2 });
+        try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
+            palettizedFile.write(0, 0, tags, key -> true);
+        }
+        byte[] file = Files.readAllBytes(path);
+        try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
+            try (RandomAccessFile cut = new RandomAccessFile(path.toFile(), "rw")) {
+                cut.setLength(PalettizedFileFormat.HEADER_BYTES);
+            }
+            Map<RecordKey, byte[]> changed = Collections.singletonMap(saved, new byte[] { 5 });
+            assertThrows(IOException.class, () -> palettizedFile.write(0, 0, changed, saved::equals));
+            Files.write(path, file);
+            palettizedFile.write(0, 0, changed, saved::equals);
+            assertEquals(tags.keySet(), readPayloads(palettizedFile, 0, 0).keySet());
+        }
+    }
+
     @Test
     void recordOfTheOtherKindIsRejected() throws IOException {
         Map<RecordKey, byte[]> column = Collections.singletonMap(RecordKey.COLUMN, new byte[] { 1 });

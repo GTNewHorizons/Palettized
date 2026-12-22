@@ -15,10 +15,10 @@ public record StoredRecord(RecordKey key, Payload payload) {
         return payload.decompress();
     }
 
-    static byte[] decompress(byte[] frame, int rawLength, long hash) throws IOException {
+    static byte[] decompress(byte[] frame, int rawLength, long hash) throws DamagedRecordException {
         // a damaged length could ask for an array of 2 GiB. The frame has the length too
         if (Zstd.getFrameContentSize(frame) != rawLength) {
-            throw new IOException(
+            throw new DamagedRecordException(
                 "Payload length " + rawLength
                     + " (expected "
                     + Zstd.getFrameContentSize(frame)
@@ -28,10 +28,10 @@ public record StoredRecord(RecordKey key, Payload payload) {
         try {
             payload = Zstd.decompress(frame, rawLength);
         } catch (ZstdException exception) {
-            throw new IOException("Zstd frame of " + frame.length + " bytes doesn't decompress", exception);
+            throw new DamagedRecordException("Zstd frame of " + frame.length + " bytes doesn't decompress", exception);
         }
         if (PalettizedFileFormat.hash(payload) != hash) {
-            throw new IOException("Payload of " + rawLength + " bytes doesn't match its hash");
+            throw new DamagedRecordException("Payload of " + rawLength + " bytes doesn't match its hash");
         }
         return payload;
     }

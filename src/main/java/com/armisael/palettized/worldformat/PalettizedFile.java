@@ -591,7 +591,7 @@ public final class PalettizedFile implements Closeable {
      * @param writtenColumns gets the tags by column when the batch has the record
      */
     private void addLocalColumn(ColumnWrite write, BatchWriter batch,
-        Map<Integer, SortedMap<Integer, byte[]>> writtenColumns) {
+        Map<Integer, SortedMap<Integer, byte[]>> writtenColumns) throws IOException {
         int column = PalettizedFileFormat.packColumn(write.x(), write.z());
         long orderKey = PalettizedFileFormat.packLocalColumnKey(column);
         RecordLocation current = index.get(orderKey);
@@ -600,7 +600,8 @@ public final class PalettizedFile implements Closeable {
         if (current != null) {
             try {
                 tags.putAll(readLocalColumn(column));
-            } catch (IOException exception) {
+            } catch (DamagedRecordException exception) {
+                // after a failed read, the tags can still be in the file. Only damaged tags are replaced
                 isDamaged = true;
                 Palettized.LOG.error("file.tags.lost file={} x={} z={}", path, write.x(), write.z(), exception);
             }

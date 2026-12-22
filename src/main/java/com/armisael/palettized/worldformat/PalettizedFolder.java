@@ -494,12 +494,14 @@ public final class PalettizedFolder {
     /** Runs the action as {@link #runOnFile} does, and closes the file again when the call opened the file. */
     private <T> T runOnListedFile(FilePosition position, T absent, FileAction<T> action) throws IOException {
         OpenFile open = findOpenFile(position);
-        T result = runOnFile(position, false, absent, action);
-        OpenFile opened = findOpenFile(position);
-        if (open == null && opened != null) {
-            closeFile(opened);
+        try {
+            return runOnFile(position, false, absent, action);
+        } finally {
+            OpenFile opened = findOpenFile(position);
+            if (open == null && opened != null) {
+                closeFile(opened);
+            }
         }
-        return result;
     }
 
     @Nullable
