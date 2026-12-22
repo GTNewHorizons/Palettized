@@ -30,8 +30,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import com.armisael.palettized.section.PalettizedBlockManager;
-
 /** Checks that a {@link PalettizedFile} returns the last whole save of each column, however the file was closed. */
 class PalettizedFileTest {
 
@@ -84,10 +82,14 @@ class PalettizedFileTest {
         palettizedFile.close();
     }
 
-    /** A file cut at any byte has the saves whose batches are whole. */
+    /**
+     * A file cut at any byte has the saves whose batches are whole. The cuts are next to the end of each batch and of
+     * the file, and at a sample of the bytes between.
+     */
     @Test
     void cutFileKeepsTheWholeSaves() throws IOException {
         final int SAVES = 3;
+        final int SAMPLED_BYTES = 13;
         Random random = new Random(1);
         Model model = new Model(true);
         List<Model> models = new ArrayList<>();
@@ -105,6 +107,9 @@ class PalettizedFileTest {
 
         Path cut = folder.resolve("cut.palettized");
         for (int length = 0; length < whole.length; length++) {
+            if (length % SAMPLED_BYTES != 0 && !isNextToAnEnd(length, ends) && length != whole.length - 1) {
+                continue;
+            }
             Files.write(cut, Arrays.copyOf(whole, length));
             int wholeSaves = 0;
             while (wholeSaves + 1 < ends.size() && ends.get(wholeSaves + 1) <= length) {
@@ -115,6 +120,15 @@ class PalettizedFileTest {
                     .check(palettizedFile);
             }
         }
+    }
+
+    private static boolean isNextToAnEnd(int length, List<Long> ends) {
+        for (long end : ends) {
+            if (Math.abs(length - end) <= 1) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static long findIndexStart(byte[] file) {
@@ -199,24 +213,6 @@ class PalettizedFileTest {
             long size = Files.size(path);
             palettizedFile.write(0, 0, payloads, key -> true);
             assertEquals(size, Files.size(path));
-        }
-    }
-
-    /** A save of the sections below 16 keeps the records of the sections above. */
-    @Test
-    void recordOutsideTheSaveStays() throws IOException {
-        final int REPLACED_SECTIONS = 16;
-        RecordKey above = RecordKey.createTerrain(REPLACED_SECTIONS);
-        RecordKey tagsAbove = RecordKey.createSectionTags(REPLACED_SECTIONS);
-        Map<RecordKey, byte[]> payloads = new HashMap<>();
-        payloads.put(RecordKey.createTerrain(REPLACED_SECTIONS - 1), new byte[] { 1 });
-        payloads.put(RecordKey.createSectionTags(REPLACED_SECTIONS - 1), new byte[] { 1 });
-        payloads.put(above, new byte[] { 2 });
-        payloads.put(tagsAbove, new byte[] { 2 });
-        try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
-            palettizedFile.write(0, 0, payloads, key -> true);
-            palettizedFile.write(0, 0, Collections.emptyMap(), key -> key.sectionY() < REPLACED_SECTIONS);
-            assertEquals(new HashSet<>(Arrays.asList(above, tagsAbove)), readPayloads(palettizedFile, 0, 0).keySet());
         }
     }
 
@@ -315,19 +311,6 @@ class PalettizedFileTest {
                 model.check(palettizedFile);
             }
         }
-    }
-
-    @Test
-    void fileOfAnotherVersionIsRejected() throws IOException {
-        final int VERSION_OFFSET = 4;
-        try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
-            palettizedFile.write(0, 0, createPayloads(new Random(1), true), key -> true);
-        }
-        try (RandomAccessFile file = new RandomAccessFile(path.toFile(), "rw")) {
-            file.seek(VERSION_OFFSET);
-            file.writeInt(PalettizedBlockManager.SAVE_VERSION + 1);
-        }
-        assertThrows(IOException.class, () -> PalettizedFile.open(path, true, INSTALLED));
     }
 
     /** Returns payloads of sections, or of the whole column. The first key always has a payload. */

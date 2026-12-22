@@ -18,11 +18,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import com.armisael.palettized.api.PalettizedSections;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
-import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArrayCodec;
 
 /** Checks that {@link TerrainFormat} reads back the blocks and the light of a section. */
 class TerrainFormatTest {
@@ -124,26 +122,16 @@ class TerrainFormatTest {
     }
 
     /**
-     * A section of an older save reads as the same terrain from EndlessIDs' tags and from the int array of Palettized.
-     * The section has more than 256 pairs, so the palette takes 16-bit indices.
+     * A section saved by EndlessIDs reads as the same terrain. The section has more than 256 pairs, so the palette
+     * takes
+     * 16-bit indices.
      */
-    @ParameterizedTest
-    @ValueSource(booleans = { false, true })
-    void sectionOfAnOlderSaveReadsAsTerrain(boolean intArray) throws IOException {
+    @Test
+    void endlessIdsSectionReadsAsTerrain() throws IOException {
         final int DISTINCT_VALUES = 1000;
         int[] blockIds = TestSections.generateValues(SEED, DISTINCT_VALUES, TestSections.MAX_BLOCK_ID);
         int[] metadata = TestSections.generateValues(SEED, DISTINCT_VALUES, TestSections.MAX_METADATA);
-        NBTTagCompound older;
-        if (intArray) {
-            LocalStates states = new LocalStates();
-            int[] values = TestSections.encodeStates(states, blockIds, metadata);
-            older = new NBTTagCompound();
-            older.setIntArray(
-                TerrainFormat.TAG,
-                PalettizedArrayCodec.writeInts(PalettizedArray.copyOf(values, null), states));
-        } else {
-            older = TestSections.createEndlessIdsSection(0, blockIds, metadata);
-        }
+        NBTTagCompound older = TestSections.createEndlessIdsSection(0, blockIds, metadata);
         byte[] blockLight = createLight();
         older.setByteArray("BlockLight", blockLight);
         older.setByteArray("SkyLight", SectionLight.getFilledBytes(9));

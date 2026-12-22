@@ -55,7 +55,7 @@ import com.google.common.io.ByteStreams;
 
 /**
  * Converts every region file of a save into a region file of Palettized with the chunks' columns, and a zone file with
- * their sections. The sections of a region file are in vanilla's, EndlessIDs' or Palettized's tags. Each thread
+ * their sections. The sections of a region file are in vanilla's or EndlessIDs' tags. Each thread
  * converts one region file at a time, and reads the two new files back. The new files are in the dimension's region
  * folder too. Once every file of a dimension is converted, the {@code .mca} and {@code .mcr} files of the folder are
  * deleted, except a file with a chunk that can't be read. When a file of the dimension fails, they stay, and the next

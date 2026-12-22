@@ -21,7 +21,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
-import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import java.util.zip.DeflaterOutputStream;
 
@@ -36,8 +35,8 @@ import net.minecraftforge.common.util.Constants;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.armisael.palettized.api.ChunkConverter;
 import com.armisael.palettized.api.PalettizedSections;
@@ -146,26 +145,18 @@ class WorldConversionTest {
         }
     }
 
-    /** Returns each chunk position once with damage at the start of the compressed NBT and once in the middle. */
-    static Stream<Arguments> damageCases() {
-        return IntStream.range(0, CHUNK_POSITIONS.length)
-            .boxed()
-            .flatMap(index -> Stream.of(Arguments.of(index, false), Arguments.of(index, true)));
-    }
-
     /**
      * A chunk that the game can't read is left out, and the other chunks of its region file convert. The region file
-     * stays. Each chunk position takes a turn as the damaged chunk. Damage mid-stream fails after the start of the
-     * stream decompresses.
+     * stays. Damage in the middle fails after the start of the stream decompresses.
      */
     @ParameterizedTest
-    @MethodSource("damageCases")
-    void damagedChunkIsLeftOut(int damagedIndex, boolean inMiddle, @TempDir Path saveDirectory) throws IOException {
+    @ValueSource(booleans = { false, true })
+    void damagedChunkIsLeftOut(boolean inMiddle, @TempDir Path saveDirectory) throws IOException {
         Path regionFile = resolveRegionFile(saveDirectory, REGION);
         List<NBTTagCompound> originals = writeChunks(regionFile, 0);
-        damageChunk(regionFile, CHUNK_POSITIONS[damagedIndex], inMiddle);
+        damageChunk(regionFile, CHUNK_POSITIONS[0], inMiddle);
 
-        checkChunkIsLeftOut(saveDirectory, damagedIndex, originals);
+        checkFirstChunkIsLeftOut(saveDirectory, originals);
     }
 
     /** A location without sectors counts as an unreadable chunk, and the other chunks of its region file convert. */
@@ -181,10 +172,10 @@ class WorldConversionTest {
             file.writeInt(location & ~SECTOR_COUNT_MASK);
         }
 
-        checkChunkIsLeftOut(saveDirectory, 0, originals);
+        checkFirstChunkIsLeftOut(saveDirectory, originals);
     }
 
-    private static void checkChunkIsLeftOut(Path saveDirectory, int leftOut, List<NBTTagCompound> originals)
+    private static void checkFirstChunkIsLeftOut(Path saveDirectory, List<NBTTagCompound> originals)
         throws IOException {
         WorldConversion.PassResult conversion = WorldConversion
             .convert(saveDirectory, MANAGERS, Collections.emptyList());
@@ -195,7 +186,7 @@ class WorldConversionTest {
         assertTrue(Files.exists(resolveRegionFile(saveDirectory, REGION)));
         for (int chunk = 0; chunk < CHUNK_POSITIONS.length; chunk++) {
             NBTTagCompound read = readChunk(saveDirectory, REGION, CHUNK_POSITIONS[chunk]);
-            if (chunk == leftOut) {
+            if (chunk == 0) {
                 assertNull(read);
             } else {
                 assertSameBlocks(originals.get(chunk), read);

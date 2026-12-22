@@ -116,23 +116,17 @@ public final class TerrainFormat {
     }
 
     /**
-     * Returns the terrain of a section tag. A section saved before the Palettized files has its blocks as an int array
-     * in {@link #TAG} or in EndlessIDs' tags, and its light in vanilla's tags.
-     *
-     * @throws IllegalArgumentException if the int array is damaged
+     * Returns the terrain of a section tag. A section of a region file has its blocks in vanilla's or EndlessIDs' tags,
+     * and its light in vanilla's tags.
      */
     public static byte[] readSectionTag(NBTTagCompound sectionTag) {
         if (hasTerrain(sectionTag)) {
             return sectionTag.getByteArray(TAG);
         }
         LocalStates states = createStates();
-        PalettizedArray<?> array = sectionTag.hasKey(TAG, Constants.NBT.TAG_INT_ARRAY)
-            ? PalettizedArrayCodec.readInts(sectionTag.getIntArray(TAG), PalettizedSection.SIZE, states, null)
-                .narrow()
-            : EndlessIdsFormat.readStates(sectionTag, states);
         return encode(
             new Terrain<>(
-                array,
+                EndlessIdsFormat.readStates(sectionTag, states),
                 SectionLight.readTag(sectionTag, LightLayer.BLOCK),
                 SectionLight.readTag(sectionTag, LightLayer.SKY)),
             states);

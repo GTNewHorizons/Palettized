@@ -123,14 +123,22 @@ class ChunkStorageTest {
         assertEquals("column", readContent(storage.readColumn(CHUNKS_PER_SIDE, 0)));
     }
 
-    /** A mod that saves by section can save sections above vanilla's height. */
+    /**
+     * A mod that saves by section can save sections above vanilla's height. A save of the chunk replaces only the
+     * sections below.
+     */
     @Test
     void chunkSaveKeepsASectionAboveItsHeight() throws IOException {
         final int SECTION_Y = 20;
+        final int HIGHEST_SECTION = 15;
         ChunkStorage storage = ChunkStorage.of(folder.toFile());
+        NBTTagList entities = new NBTTagList();
+        entities.appendTag(createChunk("entity"));
         NBTTagCompound sectionTag = new NBTTagCompound();
         sectionTag.setInteger("population", 3);
+        sectionTag.setTag("Entities", entities);
         storage.writeColumn(0, 0, createChunk("column"));
+        storage.writeSection(0, HIGHEST_SECTION, 0, sectionTag);
         storage.writeSection(0, SECTION_Y, 0, sectionTag);
         assertEquals("column", readContent(storage.readColumn(0, 0)));
 

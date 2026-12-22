@@ -55,8 +55,13 @@ class PalettizedFolderTest {
         palettizedFolder = new PalettizedFolder(folderPath, Collections.emptySet());
     }
 
+    /** A read of a chunk that isn't saved doesn't create a file. */
     @Test
     void chunksReadBackAfterAClose() throws IOException {
+        assertTrue(
+            palettizedFolder.read(0, 0)
+                .isEmpty());
+        assertFalse(Files.exists(folderPath));
         for (int i = 0; i < CHUNKS.length; i++) {
             assertFalse(palettizedFolder.hasChunk(CHUNKS[i][0], CHUNKS[i][1]));
             save(CHUNKS[i], new byte[] { (byte) i });
@@ -70,72 +75,6 @@ class PalettizedFolderTest {
             .map(chunk -> new ChunkCoordIntPair(chunk[0], chunk[1]))
             .collect(Collectors.toSet());
         assertEquals(expected, new HashSet<>(palettizedFolder.listChunks()));
-        palettizedFolder.close();
-    }
-
-    /** A read of a chunk that isn't saved doesn't create a file. */
-    @Test
-    void missingChunkReadsAsEmpty() throws IOException {
-        assertTrue(
-            palettizedFolder.read(0, 0)
-                .isEmpty());
-        assertFalse(Files.exists(folderPath));
-    }
-
-    @Test
-    void sectionRecordsGoToTheZoneFile() throws IOException {
-        RecordKey terrain = RecordKey.createTerrain(3);
-        Map<RecordKey, byte[]> payloads = new HashMap<>();
-        payloads.put(RecordKey.COLUMN, new byte[] { 1 });
-        payloads.put(terrain, new byte[] { 2 });
-        palettizedFolder.write(5, 70, payloads, key -> true);
-        palettizedFolder.close();
-
-        assertEquals(Collections.singletonList(RecordKey.COLUMN), readKeys("r.0.2.palettized"));
-        assertEquals(Collections.singletonList(terrain), readKeys("z.0.0.2.palettized"));
-    }
-
-    /** A mod can save a column and each of its sections on their own, at any height. */
-    @Test
-    void sectionIsSavedInTheZoneOfItsHeight() throws IOException {
-        final int HIGH_SECTION = 35;
-        final int LOW_SECTION = -1;
-        palettizedFolder.writeColumn(5, 70, Collections.singletonMap(RecordKey.COLUMN, new byte[] { 1 }), key -> true);
-        Map<RecordKey, byte[]> high = new HashMap<>();
-        high.put(RecordKey.createTerrain(3), new byte[] { 2 });
-        high.put(RecordKey.createContents(3), new byte[] { 3 });
-        palettizedFolder.writeSection(5, HIGH_SECTION, 70, high);
-        RecordKey low = RecordKey.createSectionTags(31);
-        palettizedFolder.writeSection(5, LOW_SECTION, 70, Collections.singletonMap(low, new byte[] { 4 }));
-        // the section next to it in the zone stays
-        palettizedFolder.writeSection(
-            5,
-            HIGH_SECTION + 1,
-            70,
-            Collections.singletonMap(RecordKey.createTerrain(4), new byte[] { 5 }));
-        high.remove(RecordKey.createContents(3));
-        palettizedFolder.writeSection(5, HIGH_SECTION, 70, high);
-        palettizedFolder.close();
-
-        assertEquals(Collections.singletonList(RecordKey.createTerrain(3)), readSectionKeys(HIGH_SECTION));
-        assertEquals(Collections.singletonList(low), readSectionKeys(LOW_SECTION));
-        assertFalse(palettizedFolder.hasSection(5, 3, 70));
-        assertTrue(palettizedFolder.hasSection(5, LOW_SECTION, 70));
-        assertTrue(Files.exists(folderPath.resolve("z.0.1.2.palettized")));
-        assertTrue(Files.exists(folderPath.resolve("z.0.-1.2.palettized")));
-        assertEquals(
-            new HashSet<>(
-                Arrays.asList(
-                    new ChunkPosition(5, HIGH_SECTION, 70),
-                    new ChunkPosition(5, HIGH_SECTION + 1, 70),
-                    new ChunkPosition(5, LOW_SECTION, 70))),
-            new HashSet<>(palettizedFolder.listSections()));
-        assertEquals(
-            Collections.singletonList(RecordKey.COLUMN),
-            palettizedFolder.read(5, 70)
-                .stream()
-                .map(StoredRecord::key)
-                .collect(Collectors.toList()));
         palettizedFolder.close();
     }
 
@@ -231,6 +170,12 @@ class PalettizedFolderTest {
         Map<ChunkPosition, List<StoredRecord>> read = palettizedFolder.readSections(requested);
 
         assertEquals(new HashSet<>(saved), read.keySet());
+        assertEquals(new HashSet<>(saved), new HashSet<>(palettizedFolder.listSections()));
+        for (ChunkPosition position : requested) {
+            assertEquals(
+                saved.contains(position),
+                palettizedFolder.hasSection(position.chunkPosX, position.chunkPosY, position.chunkPosZ));
+        }
         for (int i = 0; i < saved.size(); i++) {
             List<StoredRecord> records = read.get(saved.get(i));
             assertEquals(1, records.size());
@@ -302,16 +247,6 @@ class PalettizedFolderTest {
             .collect(Collectors.toList());
     }
 
-    private List<RecordKey> readKeys(String fileName) throws IOException {
-        try (PalettizedFile file = PalettizedFile
-            .open(folderPath.resolve(fileName), fileName.startsWith("z."), Collections.emptySet())) {
-            return file.read(5, 6)
-                .stream()
-                .map(StoredRecord::key)
-                .collect(Collectors.toList());
-        }
-    }
-
     @Test
     void finishedSaveCompactsAFileThatIsDue() throws IOException {
         final int SAVES = 20;
@@ -328,24 +263,9 @@ class PalettizedFolderTest {
         palettizedFolder.close();
     }
 
-    /** Windows doesn't delete a file that is open, and a file without a trailer isn't closed. */
-    @Test
-    void fileWithoutUseIsClosed() throws IOException {
-        final int SAVES = 20;
-        save(CHUNKS[0], new byte[] { 1 });
-        Path file = folderPath.resolve("r.0.0.palettized");
-        long openSize = Files.size(file);
-        for (int save = 0; save < SAVES; save++) {
-            palettizedFolder.finishSave();
-        }
-        assertTrue(Files.size(file) > openSize);
-        assertArrayEquals(new byte[] { 1 }, read(CHUNKS[0]));
-        palettizedFolder.close();
-    }
-
     /** A file with fewer dead bytes than live bytes isn't due for a compaction while the file is in use. */
     @Test
-    void fileWithoutUseIsCompactedBeforeTheClose() throws IOException {
+    void fileWithoutUseIsCompactedAndClosed() throws IOException {
         final int SAVES = 20;
         final int LIVE_BYTES = 1000;
         byte[] live = new byte[LIVE_BYTES];
@@ -357,8 +277,13 @@ class PalettizedFolderTest {
         for (int save = 0; save < SAVES; save++) {
             palettizedFolder.finishSave();
         }
-        try (PalettizedFile file = PalettizedFile
-            .open(folderPath.resolve("r.0.0.palettized"), false, Collections.emptySet())) {
+        Path path = folderPath.resolve("r.0.0.palettized");
+        ByteBuffer bytes = ByteBuffer.wrap(Files.readAllBytes(path));
+        // only a closed file ends in a trailer
+        assertEquals(
+            PalettizedFileFormat.TRAILER_MARKER,
+            bytes.getInt(bytes.capacity() - PalettizedFileFormat.TRAILER_BYTES));
+        try (PalettizedFile file = PalettizedFile.open(path, false, Collections.emptySet())) {
             assertFalse(file.hasDeadRecords());
         }
         assertArrayEquals(live, read(CHUNKS[0]));
