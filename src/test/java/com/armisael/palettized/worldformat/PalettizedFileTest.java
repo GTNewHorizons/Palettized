@@ -123,7 +123,10 @@ class PalettizedFileTest {
             .getInt(file.length - POINTER_OFFSET);
     }
 
-    /** Damage in one batch loses the changes of that batch, and the batches after it still load. */
+    /**
+     * Damage in one batch loses the changes of that batch, and the batches after it still load. The damaged file is
+     * copied.
+     */
     @ParameterizedTest
     @ValueSource(ints = { 0, 5, 12, 40 })
     void damagedBatchIsSkipped(int damagedOffset) throws IOException {
@@ -158,6 +161,7 @@ class PalettizedFileTest {
         try (PalettizedFile damaged = PalettizedFile.open(path, true, INSTALLED)) {
             expected.check(damaged);
         }
+        assertArrayEquals(file, Files.readAllBytes(path.resolveSibling(path.getFileName() + ".damaged")));
     }
 
     /** Saves on another thread during the copy of a compaction are in the compacted file. */

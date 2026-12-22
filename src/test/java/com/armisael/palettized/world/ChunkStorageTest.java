@@ -12,8 +12,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagList;
+import net.minecraft.world.ChunkCoordIntPair;
 import net.minecraft.world.ChunkPosition;
 import net.minecraftforge.common.util.Constants;
 
@@ -75,6 +79,48 @@ class ChunkStorageTest {
 
         assertEquals("second", readContent(storage.loadChunk(0, 0)));
         assertTrue(Files.isRegularFile(file));
+    }
+
+    /** A damaged record loads as missing, and the next save replaces it. A copy of the file keeps the record. */
+    @Test
+    void damagedRecordStaysInACopy() throws IOException {
+        // the header of the file, of the batch, and of the record
+        final int FRAME_OFFSET = 8 + 16 + 21;
+        NBTTagList entities = new NBTTagList();
+        entities.appendTag(createChunk("entity"));
+        NBTTagCompound sectionTag = new NBTTagCompound();
+        sectionTag.setTag("Entities", entities);
+        ChunkStorage storage = ChunkStorage.of(folder.toFile());
+        storage.writeSection(0, 0, 0, sectionTag);
+        ChunkStorage.closeAll();
+        Path file = folder.resolve("region/z.0.0.0.palettized");
+        byte[] damaged = Files.readAllBytes(file);
+        damaged[FRAME_OFFSET]++;
+        Files.write(file, damaged);
+
+        assertFalse(
+            storage.readSection(0, 0, 0)
+                .hasKey("Entities"));
+        storage.writeSection(0, 0, 0, new NBTTagCompound());
+
+        assertArrayEquals(damaged, Files.readAllBytes(folder.resolve("region/z.0.0.0.palettized.damaged")));
+    }
+
+    /** A file that can't be written doesn't stop the saves in the other files. */
+    @Test
+    void failedFileDoesNotStopTheOtherFiles() throws IOException {
+        final int CHUNKS_PER_SIDE = 32;
+        Files.createDirectories(folder.resolve("region/r.0.0.palettized"));
+        ChunkStorage storage = ChunkStorage.of(folder.toFile());
+        Map<ChunkCoordIntPair, NBTTagCompound> columns = new LinkedHashMap<>();
+        for (int region = -1; region <= 1; region++) {
+            columns.put(new ChunkCoordIntPair(region * CHUNKS_PER_SIDE, 0), createChunk("column"));
+        }
+
+        assertThrows(IOException.class, () -> storage.writeColumns(columns));
+
+        assertEquals("column", readContent(storage.readColumn(-CHUNKS_PER_SIDE, 0)));
+        assertEquals("column", readContent(storage.readColumn(CHUNKS_PER_SIDE, 0)));
     }
 
     /** A mod that saves by section can save sections above vanilla's height. */

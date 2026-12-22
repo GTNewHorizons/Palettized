@@ -129,11 +129,17 @@ public final class ChunkStorage {
 
     @Nullable
     private NBTTagCompound mergeRecords(int chunkX, int chunkZ, List<StoredRecord> records) throws IOException {
-        return records.isEmpty() ? null : ChunkRecords.merge(chunkX, chunkZ, decompress(chunkX, chunkZ, records));
+        return records.isEmpty() ? null : ChunkRecords.merge(chunkX, chunkZ, decompress(chunkX, 0, chunkZ, records));
     }
 
-    /** A damaged record is logged and left out, except the {@link RecordKey#COLUMN} record. */
-    private Map<RecordKey, byte[]> decompress(int chunkX, int chunkZ, List<StoredRecord> records) throws IOException {
+    /**
+     * A damaged record is logged and left out, except the {@link RecordKey#COLUMN} record. The next save replaces the
+     * record, so a copy of its file is kept.
+     *
+     * @param sectionY the y in the world of a section whose zone file has the records
+     */
+    private Map<RecordKey, byte[]> decompress(int chunkX, int sectionY, int chunkZ, List<StoredRecord> records)
+        throws IOException {
         Map<RecordKey, byte[]> payloads = new LinkedHashMap<>();
         for (StoredRecord record : records) {
             try {
@@ -150,6 +156,7 @@ public final class ChunkStorage {
                     chunkZ,
                     record.key(),
                     exception);
+                palettizedFolder.keepDamagedCopy(chunkX, sectionY, chunkZ, record.key());
             }
         }
         return payloads;
@@ -220,7 +227,7 @@ public final class ChunkStorage {
             ChunkCoordIntPair column = records.getKey();
             columnTags.put(
                 column,
-                ChunkRecords.mergeColumn(decompress(column.chunkXPos, column.chunkZPos, records.getValue())));
+                ChunkRecords.mergeColumn(decompress(column.chunkXPos, 0, column.chunkZPos, records.getValue())));
         }
         return columnTags;
     }
@@ -280,7 +287,7 @@ public final class ChunkStorage {
                 section,
                 ChunkRecords.mergeSection(
                     PalettizedFolder.getSectionInZone(section.chunkPosY),
-                    decompress(section.chunkPosX, section.chunkPosZ, records.getValue())));
+                    decompress(section.chunkPosX, section.chunkPosY, section.chunkPosZ, records.getValue())));
         }
         return sectionTags;
     }

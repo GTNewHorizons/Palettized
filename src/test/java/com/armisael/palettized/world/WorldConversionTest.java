@@ -39,8 +39,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import com.armisael.palettized.api.ChunkConverter;
 import com.armisael.palettized.api.PalettizedSections;
 import com.armisael.palettized.section.EndlessIdsFormat;
+import com.armisael.palettized.section.TerrainFormat;
 import com.armisael.palettized.section.TestSections;
 import com.armisael.palettized.worldformat.PalettizedFile;
 import com.armisael.palettized.worldformat.RecordKey;
@@ -76,8 +78,9 @@ class WorldConversionTest {
         Path mcRegionFile = saveDirectory.resolve("region/r.0.0.mcr");
         Files.createFile(mcRegionFile);
 
-        WorldConversion.PassResult conversion = WorldConversion.convert(saveDirectory, MANAGERS);
-        WorldConversion.PassResult repeat = WorldConversion.convert(saveDirectory, MANAGERS);
+        WorldConversion.PassResult conversion = WorldConversion
+            .convert(saveDirectory, MANAGERS, Collections.emptyList());
+        WorldConversion.PassResult repeat = WorldConversion.convert(saveDirectory, MANAGERS, Collections.emptyList());
 
         assertEquals(0, conversion.failedFiles());
         assertEquals(dimensions.length, conversion.regionFiles());
@@ -109,7 +112,8 @@ class WorldConversionTest {
         writeChunks(resolveRegionFile(failing, new int[] { 1, 0 }), 2);
         Files.createDirectories(failing.resolve("region/z.1.0.0.palettized/blocked"));
 
-        WorldConversion.PassResult conversion = WorldConversion.convert(saveDirectory, MANAGERS);
+        WorldConversion.PassResult conversion = WorldConversion
+            .convert(saveDirectory, MANAGERS, Collections.emptyList());
 
         assertEquals(1, conversion.failedFiles());
         assertFalse(Files.exists(resolveRegionFile(saveDirectory, new int[] { 0, 0 })));
@@ -127,10 +131,11 @@ class WorldConversionTest {
         Path regionFile = resolveRegionFile(saveDirectory, REGION);
         List<NBTTagCompound> originals = writeChunks(regionFile, 0);
         damageChunk(regionFile, CHUNK_POSITIONS[MISSING], false);
-        WorldConversion.convert(saveDirectory, MANAGERS);
+        WorldConversion.convert(saveDirectory, MANAGERS, Collections.emptyList());
         List<NBTTagCompound> generated = writeChunks(regionFile, 1);
 
-        WorldConversion.PassResult conversion = WorldConversion.convert(saveDirectory, MANAGERS);
+        WorldConversion.PassResult conversion = WorldConversion
+            .convert(saveDirectory, MANAGERS, Collections.emptyList());
 
         assertEquals(0, conversion.failedFiles());
         assertEquals(1, conversion.convertedChunks());
@@ -149,8 +154,9 @@ class WorldConversionTest {
     }
 
     /**
-     * A chunk that the game can't read is left out, and the other chunks of its region file convert. Each chunk
-     * position takes a turn as the damaged chunk. Damage mid-stream fails after the start of the stream decompresses.
+     * A chunk that the game can't read is left out, and the other chunks of its region file convert. The region file
+     * stays. Each chunk position takes a turn as the damaged chunk. Damage mid-stream fails after the start of the
+     * stream decompresses.
      */
     @ParameterizedTest
     @MethodSource("damageCases")
@@ -180,11 +186,13 @@ class WorldConversionTest {
 
     private static void checkChunkIsLeftOut(Path saveDirectory, int leftOut, List<NBTTagCompound> originals)
         throws IOException {
-        WorldConversion.PassResult conversion = WorldConversion.convert(saveDirectory, MANAGERS);
+        WorldConversion.PassResult conversion = WorldConversion
+            .convert(saveDirectory, MANAGERS, Collections.emptyList());
 
         assertEquals(0, conversion.failedFiles());
         assertEquals(1, conversion.unreadableChunks());
         assertEquals(CHUNK_POSITIONS.length - 1, conversion.convertedChunks());
+        assertTrue(Files.exists(resolveRegionFile(saveDirectory, REGION)));
         for (int chunk = 0; chunk < CHUNK_POSITIONS.length; chunk++) {
             NBTTagCompound read = readChunk(saveDirectory, REGION, CHUNK_POSITIONS[chunk]);
             if (chunk == leftOut) {
@@ -204,7 +212,8 @@ class WorldConversionTest {
         writeChunks(regionFile, 0);
         byte[] filler = appendOversizedChunk(regionFile, OVERSIZED);
 
-        WorldConversion.PassResult conversion = WorldConversion.convert(saveDirectory, MANAGERS);
+        WorldConversion.PassResult conversion = WorldConversion
+            .convert(saveDirectory, MANAGERS, Collections.emptyList());
 
         assertEquals(0, conversion.failedFiles());
         assertEquals(CHUNK_POSITIONS.length, conversion.convertedChunks());
@@ -212,6 +221,76 @@ class WorldConversionTest {
             filler,
             readChunk(saveDirectory, REGION, OVERSIZED).getCompoundTag("Level")
                 .getByteArray("Filler"));
+    }
+
+    /** A converter can read the blocks of a section, add tags to a section, and add a section. */
+    @Test
+    void converterChangesTheSavedChunk(@TempDir Path saveDirectory) throws IOException {
+        final int[] NEGATIVE_REGION = { -1, 2 };
+        final int ADDED_Y = 9;
+        final int CHUNKS_PER_SIDE = 32;
+        List<NBTTagCompound> originals = writeChunks(resolveRegionFile(saveDirectory, NEGATIVE_REGION), 0);
+        ChunkConverter converter = (chunkX, chunkZ, chunkTag) -> {
+            NBTTagList sections = readSections(chunkTag);
+            for (int i = 0; i < sections.tagCount(); i++) {
+                NBTTagCompound section = sections.getCompoundTagAt(i);
+                section.setIntArray("ReadBlocks", PalettizedSections.readBlockIds(section));
+            }
+            NBTTagCompound added = new NBTTagCompound();
+            added.setByte("Y", (byte) ADDED_Y);
+            added.setIntArray("Position", new int[] { chunkX, chunkZ });
+            sections.appendTag(added);
+        };
+
+        WorldConversion.PassResult conversion = WorldConversion
+            .convert(saveDirectory, MANAGERS, Collections.singletonList(converter));
+
+        assertEquals(CHUNK_POSITIONS.length, conversion.convertedChunks());
+        for (int chunk = 0; chunk < CHUNK_POSITIONS.length; chunk++) {
+            int[] position = CHUNK_POSITIONS[chunk];
+            NBTTagList expected = readSections(originals.get(chunk));
+            NBTTagList sections = readSections(readChunk(saveDirectory, NEGATIVE_REGION, position));
+            assertEquals(expected.tagCount() + 1, sections.tagCount());
+            for (int i = 0; i < expected.tagCount(); i++) {
+                assertArrayEquals(
+                    TestSections.readEndlessIdsValues(EndlessIdsFormat.BLOCK_IDS, expected.getCompoundTagAt(i)),
+                    sections.getCompoundTagAt(i)
+                        .getIntArray("ReadBlocks"));
+            }
+            NBTTagCompound added = sections.getCompoundTagAt(expected.tagCount());
+            assertEquals(ADDED_Y, added.getByte("Y"));
+            assertArrayEquals(
+                new int[] { NEGATIVE_REGION[0] * CHUNKS_PER_SIDE + position[0],
+                    NEGATIVE_REGION[1] * CHUNKS_PER_SIDE + position[1] },
+                added.getIntArray("Position"));
+            assertArrayEquals(TerrainFormat.getEmpty(), added.getByteArray(TerrainFormat.TAG));
+        }
+    }
+
+    static Stream<ChunkConverter> failingConverters() {
+        final int OUTSIDE_THE_WORLD = 16;
+        return Stream.of(
+            (chunkX, chunkZ, chunkTag) -> { throw new IOException("checked"); },
+            (chunkX, chunkZ, chunkTag) -> { throw new IllegalStateException("unchecked"); },
+            (chunkX, chunkZ, chunkTag) -> {
+                NBTTagCompound section = new NBTTagCompound();
+                section.setByte("Y", (byte) OUTSIDE_THE_WORLD);
+                readSections(chunkTag).appendTag(section);
+            });
+    }
+
+    /** When a converter fails or adds an invalid section, the file counts as failed and stays. */
+    @ParameterizedTest
+    @MethodSource("failingConverters")
+    void failedConverterKeepsTheRegionFile(ChunkConverter converter, @TempDir Path saveDirectory) throws IOException {
+        Path regionFile = resolveRegionFile(saveDirectory, REGION);
+        writeChunks(regionFile, 0);
+
+        WorldConversion.PassResult conversion = WorldConversion
+            .convert(saveDirectory, MANAGERS, Collections.singletonList(converter));
+
+        assertEquals(1, conversion.failedFiles());
+        assertTrue(Files.exists(regionFile));
     }
 
     private static Path resolveRegionFile(Path dimension, int[] region) {

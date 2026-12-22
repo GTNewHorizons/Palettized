@@ -11,6 +11,7 @@ import net.minecraft.world.storage.WorldInfo;
 
 import com.armisael.palettized.Palettized;
 import com.armisael.palettized.Tags;
+import com.armisael.palettized.api.PalettizedChunks;
 import com.armisael.palettized.state.SavedValueNumbers;
 import com.armisael.palettized.state.StateStorage;
 import com.falsepattern.chunk.api.DataRegistry;
@@ -62,7 +63,7 @@ public class PalettizedCoreContainer extends DummyModContainer implements WorldA
         Path saveDirectory = handler.getWorldDirectory()
             .toPath();
         WorldConversion.PassResult result = WorldConversion
-            .convert(saveDirectory, DataRegistry.getRegisteredManagers());
+            .convert(saveDirectory, DataRegistry.getRegisteredManagers(), PalettizedChunks.getConverters());
         // the game would generate the chunks of a file that isn't converted again
         if (result.failedFiles() > 0) {
             StartupQuery

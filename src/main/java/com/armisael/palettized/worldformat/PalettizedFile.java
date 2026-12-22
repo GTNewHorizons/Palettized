@@ -221,6 +221,7 @@ public final class PalettizedFile implements Closeable {
         closingBytes = 0;
         needsIndex = true;
         long skippedBytes = 0;
+        boolean isDamaged = false;
         long position = PalettizedFileFormat.HEADER_BYTES;
         while (position < end) {
             Batch batch = readBatch(position);
@@ -230,11 +231,31 @@ public final class PalettizedFile implements Closeable {
             } else {
                 long next = findMarker(position + 1);
                 skippedBytes += next - position;
+                isDamaged |= next < end;
                 position = next;
             }
         }
         deadBytes += skippedBytes;
         Palettized.LOG.info("file.scanned file={} records={} skippedBytes={}", path, index.size(), skippedBytes);
+        if (isDamaged) {
+            keepDamagedCopy();
+        }
+    }
+
+    /**
+     * Copies the file with its damaged bytes, because a later write or compaction drops them. An earlier copy stays.
+     */
+    synchronized void keepDamagedCopy() {
+        Path copy = path.resolveSibling(path.getFileName() + ".damaged");
+        Palettized.LOG.error("file.damaged file={} copy={}", path, copy);
+        if (Files.exists(copy)) {
+            return;
+        }
+        try {
+            Files.copy(path, copy);
+        } catch (IOException exception) {
+            Palettized.LOG.error("file.damaged.copy.failed file={}", path, exception);
+        }
     }
 
     /** Returns null when the file doesn't have a whole batch at {@code start} that matches its hash. */
@@ -604,6 +625,7 @@ public final class PalettizedFile implements Closeable {
                 // after a failed read, the tags can still be in the file. Only damaged tags are replaced
                 isDamaged = true;
                 Palettized.LOG.error("file.tags.lost file={} x={} z={}", path, write.x(), write.z(), exception);
+                keepDamagedCopy();
             }
             tags.keySet()
                 .removeIf(

@@ -3,8 +3,10 @@ package com.armisael.palettized.api;
 import java.io.File;
 import java.io.IOException;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import javax.annotation.Nullable;
 
@@ -17,7 +19,7 @@ import com.armisael.palettized.world.ChunkStorage;
 /**
  * {@code PalettizedChunks} reads the saved chunks of a running server for mods that read region files without
  * Palettized, and reads and writes a chunk by column and section for mods that save that way. Any thread may call
- * these methods.
+ * these methods. {@link #registerConverter} is for mods that add data to the chunks of an Anvil world.
  *
  * <p>
  * A dimension folder is {@code WorldServer.getChunkSaveLocation()}: the world's folder for the Overworld, or the
@@ -25,7 +27,17 @@ import com.armisael.palettized.world.ChunkStorage;
  */
 public final class PalettizedChunks {
 
+    private static final List<ChunkConverter> CONVERTERS = new CopyOnWriteArrayList<>();
+
     private PalettizedChunks() {}
+
+    public static void registerConverter(ChunkConverter converter) {
+        CONVERTERS.add(converter);
+    }
+
+    public static List<ChunkConverter> getConverters() {
+        return Collections.unmodifiableList(CONVERTERS);
+    }
 
     /** @throws IOException if the file of the chunk can't be read */
     public static boolean isChunkSaved(File dimensionFolder, int chunkX, int chunkZ) throws IOException {

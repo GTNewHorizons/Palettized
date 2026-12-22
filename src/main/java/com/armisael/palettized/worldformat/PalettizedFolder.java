@@ -208,6 +208,7 @@ public final class PalettizedFolder {
      * Writes each column as {@link #writeColumn} does. The columns of one region file are one batch.
      *
      * @param columns the payloads of each column by the chunk's position
+     * @throws IOException if a file can't be written. The other files are written
      */
     public void writeColumns(Map<ChunkCoordIntPair, Map<RecordKey, byte[]>> columns, Predicate<RecordKey> replaced)
         throws IOException {
@@ -226,11 +227,27 @@ public final class PalettizedFolder {
                         replaced));
         }
 
-        for (Map.Entry<FilePosition, List<ColumnWrite>> region : regions.entrySet()) {
-            runOnFile(region.getKey(), true, null, file -> {
-                file.write(region.getValue());
-                return null;
-            });
+        writeFiles(regions);
+    }
+
+    private void writeFiles(Map<FilePosition, List<ColumnWrite>> writes) throws IOException {
+        IOException failure = null;
+        for (Map.Entry<FilePosition, List<ColumnWrite>> write : writes.entrySet()) {
+            try {
+                runOnFile(write.getKey(), true, null, file -> {
+                    file.write(write.getValue());
+                    return null;
+                });
+            } catch (IOException exception) {
+                if (failure == null) {
+                    failure = exception;
+                } else {
+                    failure.addSuppressed(exception);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
         }
     }
 
@@ -249,6 +266,7 @@ public final class PalettizedFolder {
      * Writes each section as {@link #writeSection} does. The sections of one zone file are one batch.
      *
      * @param sections the payloads of each section by its position, as in {@link #listSections}
+     * @throws IOException if a file can't be written. The other files are written
      */
     public void writeSections(Map<ChunkPosition, Map<RecordKey, byte[]>> sections) throws IOException {
         Map<FilePosition, Map<Integer, ColumnSections>> zones = new LinkedHashMap<>();
@@ -265,6 +283,7 @@ public final class PalettizedFolder {
             columnSections.sectionsInZone.add(getSectionInZone(position.chunkPosY));
         }
 
+        Map<FilePosition, List<ColumnWrite>> zoneWrites = new LinkedHashMap<>();
         for (Map.Entry<FilePosition, Map<Integer, ColumnSections>> zone : zones.entrySet()) {
             List<ColumnWrite> writes = new ArrayList<>();
             for (Map.Entry<Integer, ColumnSections> column : zone.getValue()
@@ -277,11 +296,9 @@ public final class PalettizedFolder {
                         columnSections.payloads,
                         key -> columnSections.sectionsInZone.contains(key.sectionY())));
             }
-            runOnFile(zone.getKey(), true, null, file -> {
-                file.write(writes);
-                return null;
-            });
+            zoneWrites.put(zone.getKey(), writes);
         }
+        writeFiles(zoneWrites);
     }
 
     /** Returns the y in its zone of a section at {@code sectionY} in the world, from 0 to 31. */
@@ -347,6 +364,15 @@ public final class PalettizedFolder {
         }
         open.lastUsedSave = saves;
         return open.file;
+    }
+
+    public void keepDamagedCopy(int sectionX, int sectionY, int sectionZ, RecordKey key) throws IOException {
+        FilePosition position = key.isWholeColumn() ? FilePosition.ofRegion(sectionX, sectionZ)
+            : FilePosition.ofSection(sectionX, sectionY, sectionZ);
+        runOnFile(position, false, null, file -> {
+            file.keepDamagedCopy();
+            return null;
+        });
     }
 
     /** Forces the changed files to disk. */

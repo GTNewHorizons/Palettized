@@ -62,10 +62,7 @@ final class ChunkRecords {
         NBTTagList sections = level.getTagList(SECTION_LIST, Constants.NBT.TAG_COMPOUND);
         for (int i = 0; i < sections.tagCount(); i++) {
             NBTTagCompound sectionTag = sections.getCompoundTagAt(i);
-            int y = sectionTag.getByte(SECTION_Y);
-            if (y < 0 || y >= SECTIONS) {
-                throw new IOException("Section at height " + y + " (expected 0 to " + (SECTIONS - 1) + ")");
-            }
+            int y = readSectionY(sectionTag);
             addSection(y, sectionTag, true, contents[y], managers, payloads);
             contents[y] = null;
         }
@@ -75,6 +72,15 @@ final class ChunkRecords {
             }
         }
         return payloads;
+    }
+
+    /** @throws IOException if the section is outside the world */
+    static int readSectionY(NBTTagCompound sectionTag) throws IOException {
+        int y = sectionTag.getByte(SECTION_Y);
+        if (y < 0 || y >= SECTIONS) {
+            throw new IOException("Section at height " + y + " (expected 0 to " + (SECTIONS - 1) + ")");
+        }
+        return y;
     }
 
     /**
