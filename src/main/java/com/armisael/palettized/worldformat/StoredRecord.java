@@ -8,16 +8,11 @@ import com.github.luben.zstd.ZstdException;
 
 /** A record as {@link PalettizedFile#read} returns it. Decompressing a payload doesn't need the lock of the file. */
 @Desugar
-public record StoredRecord(RecordKey key, ZstdFrame frame, long hash) {
+public record StoredRecord(RecordKey key, Payload payload) {
 
     /** @throws IOException if the record is damaged */
     public byte[] decompress() throws IOException {
-        byte[] payload = decompress(frame.bytes, frame.rawLength, hash);
-        if (key.type() == RecordType.LOCAL_COLUMN) {
-            return LocalColumn.decode(payload)
-                .get(key.sectionY());
-        }
-        return payload;
+        return payload.decompress();
     }
 
     static byte[] decompress(byte[] frame, int rawLength, long hash) throws IOException {
@@ -41,15 +36,8 @@ public record StoredRecord(RecordKey key, ZstdFrame frame, long hash) {
         return payload;
     }
 
-    /** A compressed payload with its uncompressed length. */
-    static final class ZstdFrame {
+    interface Payload {
 
-        final byte[] bytes;
-        final int rawLength;
-
-        ZstdFrame(byte[] bytes, int rawLength) {
-            this.bytes = bytes;
-            this.rawLength = rawLength;
-        }
+        byte[] decompress() throws IOException;
     }
 }
