@@ -231,7 +231,7 @@ public final class PalettizedFile implements Closeable {
             } else {
                 long next = findMarker(position + 1);
                 skippedBytes += next - position;
-                isDamaged |= next < end;
+                isDamaged |= next < end && !isTrailer(position, next);
                 position = next;
             }
         }
@@ -240,6 +240,12 @@ public final class PalettizedFile implements Closeable {
         if (isDamaged) {
             keepDamagedCopy();
         }
+    }
+
+    // a write after a clean close leaves the old trailer between two batches
+    private boolean isTrailer(long start, long next) throws IOException {
+        return next - start == PalettizedFileFormat.TRAILER_BYTES
+            && readAt(start, Integer.BYTES).getInt() == PalettizedFileFormat.TRAILER_MARKER;
     }
 
     /**

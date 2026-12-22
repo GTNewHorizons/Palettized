@@ -49,7 +49,7 @@ class PalettizedFileTest {
 
     /**
      * Saves, compactions, clean closes and crashes in a random order. After a clean close the index comes from the
-     * trailer, and after a crash from a scan.
+     * trailer, and after a crash from a scan. None of these damage the file.
      */
     @ParameterizedTest
     @ValueSource(longs = { 1, 2, 3, 4, 5, 6, 7, 8 })
@@ -80,6 +80,7 @@ class PalettizedFileTest {
             model.check(palettizedFile);
         }
         palettizedFile.close();
+        assertFalse(Files.exists(path.resolveSibling(path.getFileName() + ".damaged")));
     }
 
     /**
