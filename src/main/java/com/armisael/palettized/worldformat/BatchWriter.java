@@ -8,6 +8,7 @@ import java.util.Map;
 import javax.annotation.Nullable;
 
 import com.github.luben.zstd.Zstd;
+import com.google.common.hash.HashCode;
 
 /** Collects the records of one batch that starts at {@code start} of a Palettized file. */
 final class BatchWriter {
@@ -24,43 +25,44 @@ final class BatchWriter {
         this.start = start;
     }
 
-    void addPayload(long orderKey, byte[] payload, long hash) {
+    void addPayload(long orderKey, byte[] payload, HashCode hash) {
         written.put(
             orderKey,
             append(PalettizedFileFormat.getTypeCode(orderKey), PalettizedFileFormat.toKey(orderKey), payload, hash));
     }
 
     void addNames(byte[] payload) {
-        names = append(RecordType.MANAGER_NAMES.getCode(), 0, payload, PalettizedFileFormat.hash(payload));
+        names = append(RecordType.MANAGER_NAMES.getCode(), 0, payload, PalettizedFileFormat.hashPayload(payload));
     }
 
     RecordLocation addIndex(byte[] payload) {
-        return append(RecordType.INDEX.getCode(), 0, payload, PalettizedFileFormat.hash(payload));
+        return append(RecordType.INDEX.getCode(), 0, payload, PalettizedFileFormat.hashPayload(payload));
     }
 
     void addDeletion(long orderKey) {
+        byte[] empty = new byte[0];
         deleted.put(
             orderKey,
             appendRecord(
                 PalettizedFileFormat.getTypeCode(orderKey),
                 PalettizedFileFormat.toKey(orderKey),
-                new byte[0],
+                empty,
                 0,
-                0));
+                PalettizedFileFormat.hashPayload(empty)));
     }
 
     /** Adds a stored record as it is, for a compaction. */
-    void addCopy(long orderKey, byte[] record, long hash) {
+    void addCopy(long orderKey, byte[] record, HashCode hash) {
         RecordLocation location = new RecordLocation(nextStart(), record.length, hash);
         records.write(record, 0, record.length);
         written.put(orderKey, location);
     }
 
-    private RecordLocation append(int typeCode, int key, byte[] payload, long hash) {
+    private RecordLocation append(int typeCode, int key, byte[] payload, HashCode hash) {
         return appendRecord(typeCode, key, Zstd.compress(payload), payload.length, hash);
     }
 
-    private RecordLocation appendRecord(int typeCode, int key, byte[] frame, int rawLength, long hash) {
+    private RecordLocation appendRecord(int typeCode, int key, byte[] frame, int rawLength, HashCode hash) {
         RecordLocation location = new RecordLocation(
             nextStart(),
             PalettizedFileFormat.RECORD_HEADER_BYTES + frame.length,
@@ -70,7 +72,6 @@ final class BatchWriter {
             .putInt(key)
             .putInt(frame.length)
             .putInt(rawLength)
-            .putLong(hash)
             .array();
         records.write(header, 0, header.length);
         records.write(frame, 0, frame.length);
@@ -103,7 +104,7 @@ final class BatchWriter {
         return ByteBuffer.allocate(PalettizedFileFormat.BATCH_HEADER_BYTES + recordBytes.length)
             .putInt(PalettizedFileFormat.BATCH_MARKER)
             .putInt(recordBytes.length)
-            .putLong(PalettizedFileFormat.hash(recordBytes))
+            .putLong(PalettizedFileFormat.hashBatch(recordBytes))
             .put(recordBytes)
             .array();
     }

@@ -41,6 +41,7 @@ import com.armisael.palettized.section.PalettizedBlockManager;
 import com.github.bsideup.jabel.Desugar;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
+import com.google.common.hash.HashCode;
 
 /**
  * A file with the records of 32 by 32 chunk columns. {@link PalettizedFileFormat} has the bytes.
@@ -186,10 +187,8 @@ public final class PalettizedFile implements Closeable {
         }
         SortedMap<Long, RecordLocation> loaded = new TreeMap<>();
         try {
-            RecordLocation names = PalettizedFileFormat
-                .decodeIndex(readPayload(batch.start + PalettizedFileFormat.BATCH_HEADER_BYTES), loaded);
-            managerNames = names != null ? PalettizedFileFormat.decodeNames(readPayload(names.start()))
-                : new ArrayList<>();
+            RecordLocation names = PalettizedFileFormat.decodeIndex(decompressIndex(batch), loaded);
+            managerNames = names != null ? PalettizedFileFormat.decodeNames(readPayload(names)) : new ArrayList<>();
             namesLocation = names;
         } catch (IOException | BufferUnderflowException exception) {
             Palettized.LOG.warn("file.index.damaged file={}", path, exception);
@@ -201,15 +200,19 @@ public final class PalettizedFile implements Closeable {
         return true;
     }
 
-    private byte[] readPayload(long recordStart) throws IOException {
-        ByteBuffer header = readAt(recordStart, PalettizedFileFormat.RECORD_HEADER_BYTES);
-        RecordHeader record = RecordHeader.read(header);
-        long frameStart = recordStart + PalettizedFileFormat.RECORD_HEADER_BYTES;
-        if (record.storedLength() < 0 || frameStart + record.storedLength() > end) {
-            throw new IOException("Record of " + record.storedLength() + " bytes at " + recordStart + " past the end");
-        }
-        byte[] frame = readAt(frameStart, record.storedLength()).array();
-        return StoredRecord.decompress(frame, record.rawLength(), record.hash());
+    private static byte[] decompressIndex(Batch batch) throws IOException {
+        ByteBuffer records = ByteBuffer.wrap(batch.records);
+        RecordHeader header = RecordHeader.read(records);
+        byte[] frame = new byte[header.storedLength()];
+        records.get(frame);
+        return StoredRecord.decompressUnchecked(frame, header.rawLength());
+    }
+
+    private byte[] readPayload(RecordLocation location) throws IOException {
+        ByteBuffer record = readAt(location.start(), location.size());
+        int rawLength = record.getInt(PalettizedFileFormat.RAW_LENGTH_OFFSET);
+        byte[] frame = Arrays.copyOfRange(record.array(), PalettizedFileFormat.RECORD_HEADER_BYTES, location.size());
+        return StoredRecord.decompress(frame, rawLength, location.hash());
     }
 
     /** Builds the index from the batches. A batch that isn't whole, or doesn't match its hash, is skipped. */
@@ -279,7 +282,7 @@ public final class PalettizedFile implements Closeable {
             return null;
         }
         byte[] records = readAt(recordsStart, length).array();
-        return PalettizedFileFormat.hash(records) == hash ? new Batch(start, records) : null;
+        return PalettizedFileFormat.hashBatch(records) == hash ? new Batch(start, records) : null;
     }
 
     private long findMarker(long from) throws IOException {
@@ -300,21 +303,36 @@ public final class PalettizedFile implements Closeable {
         while (records.hasRemaining()) {
             long start = batch.start + PalettizedFileFormat.BATCH_HEADER_BYTES + records.position();
             RecordHeader header = RecordHeader.read(records);
-            records.position(records.position() + header.storedLength());
+            byte[] frame = new byte[header.storedLength()];
+            records.get(frame);
             int size = PalettizedFileFormat.RECORD_HEADER_BYTES + header.storedLength();
-            RecordLocation location = new RecordLocation(start, size, header.hash());
             long orderKey = PalettizedFileFormat.toOrderKey(header.type(), header.key());
             if (header.type() == RecordType.INDEX) {
                 deadBytes += size;
-            } else if (header.type() == RecordType.MANAGER_NAMES) {
+                continue;
+            }
+            if (header.rawLength() == 0) {
+                deadBytes += size + getSize(index.remove(orderKey));
+                continue;
+            }
+
+            RecordLocation location = new RecordLocation(start, size, hashStoredPayload(frame, header.rawLength()));
+            if (header.type() == RecordType.MANAGER_NAMES) {
                 deadBytes += namesLocation != null ? namesLocation.size() : 0;
                 namesLocation = location;
-                managerNames = PalettizedFileFormat.decodeNames(readPayload(start));
-            } else if (header.rawLength() == 0) {
-                deadBytes += size + getSize(index.remove(orderKey));
+                managerNames = PalettizedFileFormat
+                    .decodeNames(StoredRecord.decompressUnchecked(frame, header.rawLength()));
             } else {
                 deadBytes += getSize(index.put(orderKey, location));
             }
+        }
+    }
+
+    private static HashCode hashStoredPayload(byte[] frame, int rawLength) {
+        try {
+            return PalettizedFileFormat.hashPayload(StoredRecord.decompressUnchecked(frame, rawLength));
+        } catch (DamagedRecordException exception) {
+            return PalettizedFileFormat.hashPayload(frame);
         }
     }
 
@@ -368,11 +386,7 @@ public final class PalettizedFile implements Closeable {
         }
         SortedMap<Integer, byte[]> tags = localColumns.getIfPresent(column);
         if (tags == null) {
-            ByteBuffer record = readAt(location.start(), location.size());
-            int rawLength = record.getInt(PalettizedFileFormat.RAW_LENGTH_OFFSET);
-            byte[] frame = Arrays
-                .copyOfRange(record.array(), PalettizedFileFormat.RECORD_HEADER_BYTES, location.size());
-            tags = LocalColumn.decode(StoredRecord.decompress(frame, rawLength, location.hash()));
+            tags = LocalColumn.decode(readPayload(location));
             localColumns.put(column, tags);
         }
         return tags;
@@ -516,7 +530,7 @@ public final class PalettizedFile implements Closeable {
                 byte[] frame = new byte[record.getValue()
                     .size() - PalettizedFileFormat.RECORD_HEADER_BYTES];
                 run.get(frame);
-                long hash = record.getValue()
+                HashCode hash = record.getValue()
                     .hash();
                 read.put(
                     record.getKey(),
@@ -593,9 +607,10 @@ public final class PalettizedFile implements Closeable {
             int manager = key.manager() != null ? names.indexOf(key.manager()) : 0;
             int sectionY = hasSections ? key.sectionY() : 0;
             long orderKey = PalettizedFileFormat.packOrderKey(column, key.type(), manager, sectionY);
-            long hash = PalettizedFileFormat.hash(payload.getValue());
+            HashCode hash = PalettizedFileFormat.hashPayload(payload.getValue());
             RecordLocation current = index.get(orderKey);
-            if (current == null || current.hash() != hash) {
+            if (current == null || !current.hash()
+                .equals(hash)) {
                 batch.addPayload(orderKey, payload.getValue(), hash);
             }
         }
@@ -656,9 +671,11 @@ public final class PalettizedFile implements Closeable {
             return;
         }
         byte[] payload = LocalColumn.encode(tags);
-        long hash = PalettizedFileFormat.hash(payload);
+        HashCode hash = PalettizedFileFormat.hashPayload(payload);
         // a damaged record can have the hash of the same tags
-        if (current == null || isDamaged || current.hash() != hash) {
+        if (current == null || isDamaged
+            || !current.hash()
+                .equals(hash)) {
             batch.addPayload(orderKey, payload, hash);
             writtenColumns.put(column, tags);
         }
@@ -976,15 +993,10 @@ public final class PalettizedFile implements Closeable {
     }
 
     @Desugar
-    private record RecordHeader(RecordType type, int key, int storedLength, int rawLength, long hash) {
+    private record RecordHeader(RecordType type, int key, int storedLength, int rawLength) {
 
         static RecordHeader read(ByteBuffer bytes) throws IOException {
-            return new RecordHeader(
-                RecordType.findByCode(bytes.get()),
-                bytes.getInt(),
-                bytes.getInt(),
-                bytes.getInt(),
-                bytes.getLong());
+            return new RecordHeader(RecordType.findByCode(bytes.get()), bytes.getInt(), bytes.getInt(), bytes.getInt());
         }
     }
 

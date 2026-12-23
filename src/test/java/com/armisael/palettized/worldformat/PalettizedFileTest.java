@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -229,7 +230,19 @@ class PalettizedFileTest {
         file[PalettizedFileFormat.HEADER_BYTES + PalettizedFileFormat.BATCH_HEADER_BYTES
             + PalettizedFileFormat.RECORD_HEADER_BYTES] ^= 0x55;
         Files.write(path, file);
+        RecordKey terrain = RecordKey.createTerrain(0);
+        byte[] withoutTrailer;
         try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
+            assertThrows(IOException.class, () -> palettizedFile.read(0, 0));
+            for (byte value = 1; value <= 2; value++) {
+                palettizedFile.write(0, 1, Collections.singletonMap(terrain, new byte[] { value }), key -> true);
+            }
+            palettizedFile.compact();
+            withoutTrailer = Files.readAllBytes(path);
+        }
+        Files.write(path, withoutTrailer);
+        try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
+            assertEquals(Collections.singleton(terrain), readPayloads(palettizedFile, 0, 1).keySet());
             assertThrows(IOException.class, () -> palettizedFile.read(0, 0));
             assertThrows(IOException.class, () -> palettizedFile.hasSection(0, 0, 3));
             palettizedFile.write(0, 0, tags, key -> true);

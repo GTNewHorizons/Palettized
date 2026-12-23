@@ -5,6 +5,7 @@ import java.io.IOException;
 import com.github.bsideup.jabel.Desugar;
 import com.github.luben.zstd.Zstd;
 import com.github.luben.zstd.ZstdException;
+import com.google.common.hash.HashCode;
 
 /** A record as {@link PalettizedFile#read} returns it. Decompressing a payload doesn't need the lock of the file. */
 @Desugar
@@ -15,7 +16,17 @@ public record StoredRecord(RecordKey key, Payload payload) {
         return payload.decompress();
     }
 
-    static byte[] decompress(byte[] frame, int rawLength, long hash) throws DamagedRecordException {
+    static byte[] decompress(byte[] frame, int rawLength, HashCode hash) throws DamagedRecordException {
+        byte[] payload = decompressUnchecked(frame, rawLength);
+        if (!PalettizedFileFormat.hashPayload(payload)
+            .equals(hash)) {
+            throw new DamagedRecordException("Payload of " + rawLength + " bytes doesn't match its hash");
+        }
+        return payload;
+    }
+
+    /** Returns the payload without a check of its hash. */
+    static byte[] decompressUnchecked(byte[] frame, int rawLength) throws DamagedRecordException {
         // a damaged length could ask for an array of 2 GiB. The frame has the length too
         if (Zstd.getFrameContentSize(frame) != rawLength) {
             throw new DamagedRecordException(
@@ -24,16 +35,11 @@ public record StoredRecord(RecordKey key, Payload payload) {
                     + Zstd.getFrameContentSize(frame)
                     + " by the zstd frame)");
         }
-        byte[] payload;
         try {
-            payload = Zstd.decompress(frame, rawLength);
+            return Zstd.decompress(frame, rawLength);
         } catch (ZstdException exception) {
             throw new DamagedRecordException("Zstd frame of " + frame.length + " bytes doesn't decompress", exception);
         }
-        if (PalettizedFileFormat.hash(payload) != hash) {
-            throw new DamagedRecordException("Payload of " + rawLength + " bytes doesn't match its hash");
-        }
-        return payload;
     }
 
     interface Payload {

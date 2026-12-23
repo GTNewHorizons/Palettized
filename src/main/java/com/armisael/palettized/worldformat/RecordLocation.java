@@ -1,6 +1,7 @@
 package com.armisael.palettized.worldformat;
 
 import com.github.bsideup.jabel.Desugar;
+import com.google.common.hash.HashCode;
 
 /**
  * Where a record is in a Palettized file.
@@ -9,7 +10,7 @@ import com.github.bsideup.jabel.Desugar;
  * @param hash the hash of the uncompressed payload
  */
 @Desugar
-record RecordLocation(long start, int size, long hash) {
+record RecordLocation(long start, int size, HashCode hash) {
 
     long end() {
         return start + size;
