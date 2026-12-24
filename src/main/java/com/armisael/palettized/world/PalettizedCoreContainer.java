@@ -1,7 +1,9 @@
 package com.armisael.palettized.world;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTTagCompound;
@@ -11,6 +13,7 @@ import net.minecraft.world.storage.WorldInfo;
 
 import com.armisael.palettized.Palettized;
 import com.armisael.palettized.Tags;
+import com.armisael.palettized.api.ChunkConverter;
 import com.armisael.palettized.api.PalettizedChunks;
 import com.armisael.palettized.state.SavedValueNumbers;
 import com.armisael.palettized.state.StateStorage;
@@ -26,13 +29,15 @@ import cpw.mods.fml.common.WorldAccessContainer;
 /**
  * Signs level.dat after the world's conversion pass, and stores the table of {@link SavedValueNumbers} there. When a
  * world loads without the signature, {@link WorldConversion} converts the world to Palettized files before a chunk
- * loads.
+ * loads. level.dat also lists the {@link ChunkConverter}s that ran on the world. A new converter runs
+ * on the whole world.
  */
 public class PalettizedCoreContainer extends DummyModContainer implements WorldAccessContainer {
 
     private static final String FORMAT_TAG = "format";
     private static final String SIGNATURE = "palettized";
     private static final String SAVED_VALUES_TAG = "savedValues";
+    private static final String CONVERTERS_TAG = "finishedConverters";
 
     public PalettizedCoreContainer() {
         super(createMetadata());
@@ -57,17 +62,26 @@ public class PalettizedCoreContainer extends DummyModContainer implements WorldA
         // in memory, a section of more than 256 states stores 16-bit state IDs while the game has up to 65536 states
         Palettized.LOG.info("states.count states={}", StateStorage.getStateCount());
         SavedValueNumbers.loadWorld(tag.getCompoundTag(SAVED_VALUES_TAG));
-        if (SIGNATURE.equals(tag.getString(FORMAT_TAG))) {
-            return;
-        }
         Path saveDirectory = handler.getWorldDirectory()
             .toPath();
-        WorldConversion.PassResult result = WorldConversion
-            .convert(saveDirectory, DataRegistry.getRegisteredManagers(), PalettizedChunks.getConverters());
+        int failedFiles = 0;
+        NBTTagCompound finished = tag.getCompoundTag(CONVERTERS_TAG);
+        List<ChunkConverter> newConverters = PalettizedChunks.getConverters()
+            .stream()
+            .filter(converter -> !finished.hasKey(converter.getName()))
+            .collect(Collectors.toList());
+        if (!newConverters.isEmpty()) {
+            failedFiles += WorldConversion.convertSavedChunks(saveDirectory, newConverters)
+                .failedFiles();
+        }
+        if (!SIGNATURE.equals(tag.getString(FORMAT_TAG))) {
+            failedFiles += WorldConversion
+                .convert(saveDirectory, DataRegistry.getRegisteredManagers(), PalettizedChunks.getConverters())
+                .failedFiles();
+        }
         // the game would generate the chunks of a file that isn't converted again
-        if (result.failedFiles() > 0) {
-            StartupQuery
-                .notify(StatCollector.translateToLocalFormatted("palettized.conversion.failed", result.failedFiles()));
+        if (failedFiles > 0) {
+            StartupQuery.notify(StatCollector.translateToLocalFormatted("palettized.conversion.failed", failedFiles));
             StartupQuery.abort();
         }
     }
@@ -78,6 +92,12 @@ public class PalettizedCoreContainer extends DummyModContainer implements WorldA
         NBTTagCompound tag = new NBTTagCompound();
         tag.setString(FORMAT_TAG, SIGNATURE);
         tag.setTag(SAVED_VALUES_TAG, SavedValueNumbers.writeTable());
+        // a removed mod isn't listed, so its converter runs again if the mod is added back
+        NBTTagCompound finished = new NBTTagCompound();
+        for (ChunkConverter converter : PalettizedChunks.getConverters()) {
+            finished.setBoolean(converter.getName(), true);
+        }
+        tag.setTag(CONVERTERS_TAG, finished);
         return tag;
     }
 }

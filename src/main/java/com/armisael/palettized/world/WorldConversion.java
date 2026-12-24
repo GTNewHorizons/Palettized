@@ -26,6 +26,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -77,9 +78,24 @@ public final class WorldConversion {
      * @param converters the converters of each chunk, in the order that they run
      */
     public static PassResult convert(Path saveDirectory, Set<String> managers, List<ChunkConverter> converters) {
+        return runPass(
+            saveDirectory,
+            WorldConversion::isAnvilRegion,
+            (regionFile, tally) -> convertRegionFile(regionFile, managers, converters, tally));
+    }
+
+    /** Runs the converters on a world that is in Palettized's format already. */
+    public static PassResult convertSavedChunks(Path saveDirectory, List<ChunkConverter> converters) {
+        return runPass(
+            saveDirectory,
+            WorldConversion::isPalettizedRegion,
+            (regionFile, tally) -> convertSavedRegion(regionFile, converters, tally));
+    }
+
+    private static PassResult runPass(Path saveDirectory, Predicate<String> isRegionName, FileConversion conversion) {
         List<Path> regionFiles;
         try {
-            regionFiles = findRegionFiles(saveDirectory);
+            regionFiles = findRegionFiles(saveDirectory, isRegionName);
         } catch (IOException | UncheckedIOException exception) {
             Palettized.LOG.error("pass.directory.unreadable directory={}", saveDirectory, exception);
             Tally tally = new Tally();
@@ -91,7 +107,7 @@ public final class WorldConversion {
         Tally tally = new Tally();
         runningPass = new RunningPass(tally, regionFiles.size(), startNanos);
         try {
-            convertRegionFiles(regionFiles, managers, converters, tally);
+            convertRegionFiles(regionFiles, conversion, tally);
         } finally {
             runningPass = null;
         }
@@ -122,26 +138,23 @@ public final class WorldConversion {
             TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - pass.startNanos()));
     }
 
-    private static void convertRegionFiles(List<Path> regionFiles, Set<String> managers,
-        List<ChunkConverter> converters, Tally tally) {
+    private static void convertRegionFiles(List<Path> regionFiles, FileConversion conversion, Tally tally) {
         final long PROGRESS_SECONDS = 5;
         ExecutorService pool = Executors.newFixedThreadPool(
             Runtime.getRuntime()
                 .availableProcessors(),
             WorldConversion::createThread);
-        Map<Path, AtomicInteger> unconvertedFiles = new HashMap<>();
         for (Path regionFile : regionFiles) {
-            unconvertedFiles.computeIfAbsent(regionFile.getParent(), folder -> new AtomicInteger())
+            tally.unconvertedFiles.computeIfAbsent(regionFile.getParent(), folder -> new AtomicInteger())
                 .incrementAndGet();
         }
         List<Future<?>> tasks = new ArrayList<>();
         for (Path regionFile : regionFiles) {
             tasks.add(pool.submit(() -> {
-                convertRegionFile(regionFile, managers, converters, tally);
-                // a failed file never counts as converted, so the old files of the folder stay
-                if (unconvertedFiles.get(regionFile.getParent())
-                    .decrementAndGet() == 0) {
-                    deleteOldFiles(regionFile.getParent(), tally.filesWithUnreadableChunks);
+                try {
+                    conversion.convert(regionFile, tally);
+                } finally {
+                    tally.doneFiles.incrementAndGet();
                 }
                 return null;
             }));
@@ -166,9 +179,9 @@ public final class WorldConversion {
         }
     }
 
-    private static List<Path> findRegionFiles(Path saveDirectory) throws IOException {
+    private static List<Path> findRegionFiles(Path saveDirectory, Predicate<String> isRegionName) throws IOException {
         try (Stream<Path> paths = Files.walk(saveDirectory, FileVisitOption.FOLLOW_LINKS)) {
-            return paths.filter(WorldConversion::isRegionFile)
+            return paths.filter(path -> isRegionFile(path, isRegionName))
                 .collect(Collectors.toList());
         }
     }
@@ -180,17 +193,26 @@ public final class WorldConversion {
     // `r.0.0.mcr`
     private static final Pattern REGION_FILE_NAME = Pattern.compile("r\\.(-?\\d+)\\.(-?\\d+)\\.mca");
 
+    private static boolean isAnvilRegion(String fileName) {
+        return REGION_FILE_NAME.matcher(fileName)
+            .matches();
+    }
+
+    private static boolean isPalettizedRegion(String fileName) {
+        FilePosition position = FilePosition.parse(fileName);
+        return position != null && position.isRegion();
+    }
+
     // the game and mods save the chunks of each dimension in a folder named region
-    private static boolean isRegionFile(Path path) {
+    private static boolean isRegionFile(Path path, Predicate<String> isRegionName) {
         final String REGION_FOLDER = "region";
         Path parent = path.getParent();
         return parent != null && parent.getFileName()
             .toString()
             .equals(REGION_FOLDER)
-            && REGION_FILE_NAME.matcher(
+            && isRegionName.test(
                 path.getFileName()
                     .toString())
-                .matches()
             && Files.isRegularFile(path);
     }
 
@@ -211,10 +233,48 @@ public final class WorldConversion {
 
     private static void convertRegionFile(Path regionFile, Set<String> managers, List<ChunkConverter> converters,
         Tally tally) throws IOException {
+        new RegionConversion(regionFile, managers, converters, tally).run();
+        // a failed file never counts as converted, so the old files of the folder stay
+        if (tally.unconvertedFiles.get(regionFile.getParent())
+            .decrementAndGet() == 0) {
+            deleteOldFiles(regionFile.getParent(), tally.filesWithUnreadableChunks);
+        }
+    }
+
+    private static void convertSavedRegion(Path regionFile, List<ChunkConverter> converters, Tally tally)
+        throws IOException {
+        FilePosition region = FilePosition.parse(
+            regionFile.getFileName()
+                .toString());
+        int firstX = region.x() * RegionConversion.CHUNKS_PER_SIDE;
+        int firstZ = region.z() * RegionConversion.CHUNKS_PER_SIDE;
+        // one storage per region file, so the files of the whole dimension aren't open at once
+        ChunkStorage storage = new ChunkStorage(
+            regionFile.getParent()
+                .getParent());
         try {
-            new RegionConversion(regionFile, managers, converters, tally).run();
+            // throws when the zone file can't be opened. The loop would skip its chunks as damaged
+            storage.hasSection(firstX, 0, firstZ);
+            for (int chunk = 0; chunk < RegionConversion.CHUNKS; chunk++) {
+                int chunkX = firstX + chunk % RegionConversion.CHUNKS_PER_SIDE;
+                int chunkZ = firstZ + chunk / RegionConversion.CHUNKS_PER_SIDE;
+                if (!storage.hasChunk(chunkX, chunkZ)) {
+                    continue;
+                }
+                NBTTagCompound chunkTag;
+                try {
+                    chunkTag = storage.readChunk(chunkX, chunkZ);
+                } catch (IOException exception) {
+                    tally.unreadableChunks.increment();
+                    Palettized.LOG.warn("pass.chunk.unreadable file={} chunk={}", regionFile, chunk, exception);
+                    continue;
+                }
+                RegionConversion.runConverters(converters, chunkX, chunkZ, chunkTag);
+                storage.appendChunk(chunkX, chunkZ, chunkTag);
+                tally.convertedChunks.increment();
+            }
         } finally {
-            tally.doneFiles.incrementAndGet();
+            storage.closeNow();
         }
     }
 
@@ -247,6 +307,11 @@ public final class WorldConversion {
             final int ALL = 100;
             return regionFiles == 0 ? ALL : ALL * doneFiles / regionFiles;
         }
+    }
+
+    private interface FileConversion {
+
+        void convert(Path regionFile, Tally tally) throws IOException;
     }
 
     @Desugar
@@ -382,11 +447,16 @@ public final class WorldConversion {
                 return null;
             }
             // the catch block leaves out the chunk. A failed converter must fail the whole file
+            runConverters(converters, chunkX + chunk % CHUNKS_PER_SIDE, chunkZ + chunk / CHUNKS_PER_SIDE, chunkTag);
+            return ChunkRecords.split(chunkTag, managers);
+        }
+
+        static void runConverters(List<ChunkConverter> converters, int chunkX, int chunkZ, NBTTagCompound chunkTag)
+            throws IOException {
             for (ChunkConverter converter : converters) {
-                converter.convertChunk(chunkX + chunk % CHUNKS_PER_SIDE, chunkZ + chunk / CHUNKS_PER_SIDE, chunkTag);
+                converter.convertChunk(chunkX, chunkZ, chunkTag);
             }
             fillMissingTerrain(chunkTag);
-            return ChunkRecords.split(chunkTag, managers);
         }
 
         private void countUnreadable() {
@@ -578,6 +648,8 @@ public final class WorldConversion {
         final LongAdder convertedChunks = new LongAdder();
         final LongAdder unreadableChunks = new LongAdder();
         final Set<Path> filesWithUnreadableChunks = ConcurrentHashMap.newKeySet();
+        // by folder
+        final Map<Path, AtomicInteger> unconvertedFiles = new HashMap<>();
 
         PassResult toResult(int regionFiles) {
             return new PassResult(regionFiles, convertedChunks.sum(), unreadableChunks.sum(), failedFiles.get());

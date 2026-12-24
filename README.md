@@ -21,7 +21,7 @@ Palettized config (WIP).
   [GTNHLib](https://github.com/GTNewHorizons/GTNHLib) (`BlockStates`). Palettized is the storage behind that API, and
   doesn't add a block state API of its own.
 - `PalettizedChunks` reads and writes saved chunks and sections, for mods that used to read region files. A mod can also
-  register a `ChunkConverter` to add its own data to an Anvil world while it is converted.
+  register a `ChunkConverter` to add its own data to a world that was saved without the mod.
 - `PalettizedSections` reads the blocks of a saved section.
 
 ## World compatibility

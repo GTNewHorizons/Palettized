@@ -616,7 +616,7 @@ public final class PalettizedFolder {
         }
 
         @Nullable
-        static FilePosition parse(String fileName) {
+        public static FilePosition parse(String fileName) {
             Matcher zone = ZONE_NAME.matcher(fileName);
             if (zone.matches()) {
                 return new FilePosition(

@@ -19,7 +19,7 @@ import com.armisael.palettized.world.ChunkStorage;
 /**
  * {@code PalettizedChunks} reads the saved chunks of a running server for mods that read region files without
  * Palettized, and reads and writes a chunk by column and section for mods that save that way. Any thread may call
- * these methods. {@link #registerConverter} is for mods that add data to the chunks of an Anvil world.
+ * these methods. {@link #registerConverter} is for mods that add their own data to the chunks of an existing world.
  *
  * <p>
  * A dimension folder is {@code WorldServer.getChunkSaveLocation()}: the world's folder for the Overworld, or the

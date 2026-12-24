@@ -215,13 +215,14 @@ class WorldConversionTest {
     }
 
     /** A converter can read the blocks of a section, add tags to a section, and add a section. */
-    @Test
-    void converterChangesTheSavedChunk(@TempDir Path saveDirectory) throws IOException {
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void converterChangesTheSavedChunk(boolean isPalettized, @TempDir Path saveDirectory) throws IOException {
         final int[] NEGATIVE_REGION = { -1, 2 };
         final int ADDED_Y = 9;
         final int CHUNKS_PER_SIDE = 32;
         List<NBTTagCompound> originals = writeChunks(resolveRegionFile(saveDirectory, NEGATIVE_REGION), 0);
-        ChunkConverter converter = (chunkX, chunkZ, chunkTag) -> {
+        ChunkConverter converter = createConverter((chunkX, chunkZ, chunkTag) -> {
             NBTTagList sections = readSections(chunkTag);
             for (int i = 0; i < sections.tagCount(); i++) {
                 NBTTagCompound section = sections.getCompoundTagAt(i);
@@ -231,11 +232,17 @@ class WorldConversionTest {
             added.setByte("Y", (byte) ADDED_Y);
             added.setIntArray("Position", new int[] { chunkX, chunkZ });
             sections.appendTag(added);
-        };
+        });
 
-        WorldConversion.PassResult conversion = WorldConversion
-            .convert(saveDirectory, MANAGERS, Collections.singletonList(converter));
+        List<ChunkConverter> converters = Collections.singletonList(converter);
+        if (isPalettized) {
+            WorldConversion.convert(saveDirectory, MANAGERS, Collections.emptyList());
+        }
+        WorldConversion.PassResult conversion = isPalettized
+            ? WorldConversion.convertSavedChunks(saveDirectory, converters)
+            : WorldConversion.convert(saveDirectory, MANAGERS, converters);
 
+        assertEquals(0, conversion.failedFiles());
         assertEquals(CHUNK_POSITIONS.length, conversion.convertedChunks());
         for (int chunk = 0; chunk < CHUNK_POSITIONS.length; chunk++) {
             int[] position = CHUNK_POSITIONS[chunk];
@@ -261,13 +268,28 @@ class WorldConversionTest {
     static Stream<ChunkConverter> failingConverters() {
         final int OUTSIDE_THE_WORLD = 16;
         return Stream.of(
-            (chunkX, chunkZ, chunkTag) -> { throw new IOException("checked"); },
-            (chunkX, chunkZ, chunkTag) -> { throw new IllegalStateException("unchecked"); },
-            (chunkX, chunkZ, chunkTag) -> {
+            createConverter((chunkX, chunkZ, chunkTag) -> { throw new IOException("checked"); }),
+            createConverter((chunkX, chunkZ, chunkTag) -> { throw new IllegalStateException("unchecked"); }),
+            createConverter((chunkX, chunkZ, chunkTag) -> {
                 NBTTagCompound section = new NBTTagCompound();
                 section.setByte("Y", (byte) OUTSIDE_THE_WORLD);
                 readSections(chunkTag).appendTag(section);
-            });
+            }));
+    }
+
+    private static ChunkConverter createConverter(ChunkChange change) {
+        return new ChunkConverter() {
+
+            @Override
+            public String getName() {
+                return "test";
+            }
+
+            @Override
+            public void convertChunk(int chunkX, int chunkZ, NBTTagCompound chunkTag) throws IOException {
+                change.apply(chunkX, chunkZ, chunkTag);
+            }
+        };
     }
 
     /** When a converter fails or adds an invalid section, the file counts as failed and stays. */
@@ -428,4 +450,8 @@ class WorldConversionTest {
         return filler;
     }
 
+    private interface ChunkChange {
+
+        void apply(int chunkX, int chunkZ, NBTTagCompound chunkTag) throws IOException;
+    }
 }

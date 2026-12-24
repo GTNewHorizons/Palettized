@@ -60,7 +60,8 @@ public final class ChunkStorage {
     // The game doesn't save a chunk again until the chunk changes
     private final Map<Long, NBTTagCompound> failedSaves = new ConcurrentHashMap<>();
 
-    private ChunkStorage(Path dimensionFolder) {
+    /** Use {@link #of} while a world is loaded. */
+    ChunkStorage(Path dimensionFolder) {
         this.dimensionFolder = dimensionFolder;
         this.palettizedFolder = new PalettizedFolder(
             dimensionFolder.resolve(FOLDER),
@@ -194,7 +195,8 @@ public final class ChunkStorage {
         }
     }
 
-    private void appendChunk(int chunkX, int chunkZ, NBTTagCompound chunkTag) throws IOException {
+    /** Throws when the write fails. {@link #writeChunk} retries it later. */
+    void appendChunk(int chunkX, int chunkZ, NBTTagCompound chunkTag) throws IOException {
         Map<RecordKey, byte[]> payloads = ChunkRecords.split(chunkTag, DataRegistry.getRegisteredManagers());
         palettizedFolder.write(chunkX, chunkZ, payloads, key -> key.sectionY() < ChunkRecords.SECTIONS);
     }
@@ -396,6 +398,14 @@ public final class ChunkStorage {
                         exception);
                 }
             }
+        }
+    }
+
+    void closeNow() throws IOException {
+        try {
+            palettizedFolder.flush();
+        } finally {
+            palettizedFolder.close();
         }
     }
 
