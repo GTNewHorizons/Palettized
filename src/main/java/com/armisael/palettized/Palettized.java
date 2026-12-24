@@ -30,7 +30,11 @@ import cpw.mods.fml.relauncher.Side;
     version = Tags.VERSION,
     name = "Palettized",
     acceptedMinecraftVersions = "[1.7.10]",
-    dependencies = "required-after:chunkapi@[0.8.4,);required-after:endlessids@[1.7.4,);required-after:gtnhlib")
+    dependencies = """
+        required-after:chunkapi@[0.8.4,);
+        required-after:endlessids@[1.7.4,);
+        required-after:gtnhlib@[0.12.24,);
+        """)
 public class Palettized {
 
     public static final String MODID = "palettized";
