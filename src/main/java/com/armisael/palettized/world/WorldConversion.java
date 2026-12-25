@@ -416,6 +416,8 @@ public final class WorldConversion {
                         convertedChunks++;
                     }
                 }
+                zone.compact(false);
+                region.compact(false);
             }
             if (keptChunks > 0) {
                 Palettized.LOG.warn("pass.chunks.kept file={} chunks={}", columns.path, keptChunks);

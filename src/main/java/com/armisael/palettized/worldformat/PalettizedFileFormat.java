@@ -5,6 +5,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
@@ -22,9 +23,14 @@ import com.google.common.hash.Hashing;
  *     batch    marker 4, records length 4, records hash 8, records
  *     record   type 1, key 4, stored length 4, raw length 4, zstd frame
  *     trailer  marker 4, pointer to the batch of the index 4, dead bytes 8
- *     index    entry count 4, then for each entry: type 1, key 4, pointer 4, stored length 4, raw hash 16
+ *     index    group count 4, then for each group: pointer 4, stored length 4, member count 4,
+ *              entry count 4, then for each entry: type 1, key 4, pointer 4, stored length 4, raw hash 16
  * </pre>
  *
+ * The index entry of a record in a {@link GroupPayload} has {@link #GROUPED} in the type. The pointer of such an entry
+ * is the position of the group in the index, and the stored length is the record's share of the size of the group.
+ *
+ * <p>
  * A record without a payload deletes its key. The hash of a batch is the first 64 bits of murmur3_128, and the raw hash
  * of a payload is the first 128 bits of SHA-256. From the high bits, a key is x in 5 bits, z in 5 bits, an unused bit,
  * the section's y in 5 bits, and the manager's position in the manager names in 16 bits. The records of a file are all
@@ -47,6 +53,9 @@ final class PalettizedFileFormat {
 
     private static final int PAYLOAD_HASH_BYTES = 16;
     private static final int INDEX_ENTRY_BYTES = 29;
+    private static final int INDEX_GROUP_BYTES = 12;
+    private static final int GROUPED = 0x80;
+    private static final int GROUP_SIDE_BITS = 2;
     private static final int COLUMN_SHIFT = 22;
     private static final int SECTION_SHIFT = 16;
     private static final int SECTION_MASK = 0x1F;
@@ -92,7 +101,11 @@ final class PalettizedFileFormat {
     }
 
     static long packOrderKey(int column, RecordType type, int manager, int sectionY) {
-        return (long) column << ORDER_COLUMN_SHIFT | (long) type.getCode() << COLUMN_SHIFT
+        return packOrderKey(column, type.getCode(), manager, sectionY);
+    }
+
+    private static long packOrderKey(int column, int typeCode, int manager, int sectionY) {
+        return (long) column << ORDER_COLUMN_SHIFT | (long) typeCode << COLUMN_SHIFT
             | sectionY << SECTION_SHIFT
             | manager;
     }
@@ -104,6 +117,12 @@ final class PalettizedFileFormat {
     static long toOrderKey(RecordType type, int key) {
         return (long) (key >>> COLUMN_SHIFT) << ORDER_COLUMN_SHIFT | (long) type.getCode() << COLUMN_SHIFT
             | key & IN_COLUMN_MASK;
+    }
+
+    static long toGroupKey(long orderKey) {
+        int column = getColumn(orderKey);
+        int area = packColumn(getColumnX(column) >> GROUP_SIDE_BITS, getColumnZ(column) >> GROUP_SIDE_BITS);
+        return packOrderKey(area, getTypeCode(orderKey), getManager(orderKey), 0);
     }
 
     static int toKey(long orderKey) {
@@ -161,22 +180,39 @@ final class PalettizedFileFormat {
 
     static byte[] encodeIndex(Map<Long, RecordLocation> records, @Nullable RecordLocation names) {
         int count = records.size() + (names != null ? 1 : 0);
-        ByteBuffer payload = ByteBuffer.allocate(Integer.BYTES + count * INDEX_ENTRY_BYTES)
-            .putInt(count);
+        Map<RecordGroup, Integer> groups = new HashMap<>();
+        List<RecordGroup> groupList = new ArrayList<>();
+        for (RecordLocation location : records.values()) {
+            if (location.group() != null && !groups.containsKey(location.group())) {
+                groups.put(location.group(), groupList.size());
+                groupList.add(location.group());
+            }
+        }
+        ByteBuffer payload = ByteBuffer
+            .allocate(2 * Integer.BYTES + groupList.size() * INDEX_GROUP_BYTES + count * INDEX_ENTRY_BYTES)
+            .putInt(groupList.size());
+        for (RecordGroup group : groupList) {
+            payload.putInt((int) group.start())
+                .putInt(group.size() - RECORD_HEADER_BYTES)
+                .putInt(group.memberCount());
+        }
+        payload.putInt(count);
         if (names != null) {
-            putIndexEntry(payload, RecordType.MANAGER_NAMES.getCode(), 0, names);
+            putIndexEntry(payload, RecordType.MANAGER_NAMES.getCode(), 0, names, groups);
         }
         for (Map.Entry<Long, RecordLocation> record : records.entrySet()) {
-            putIndexEntry(payload, getTypeCode(record.getKey()), toKey(record.getKey()), record.getValue());
+            putIndexEntry(payload, getTypeCode(record.getKey()), toKey(record.getKey()), record.getValue(), groups);
         }
         return payload.array();
     }
 
-    private static void putIndexEntry(ByteBuffer payload, int typeCode, int key, RecordLocation location) {
-        payload.put((byte) typeCode)
+    private static void putIndexEntry(ByteBuffer payload, int typeCode, int key, RecordLocation location,
+        Map<RecordGroup, Integer> groups) {
+        boolean isGrouped = location.group() != null;
+        payload.put((byte) (isGrouped ? typeCode | GROUPED : typeCode))
             .putInt(key)
-            .putInt((int) location.start())
-            .putInt(location.size() - RECORD_HEADER_BYTES)
+            .putInt(isGrouped ? groups.get(location.group()) : (int) location.start())
+            .putInt(isGrouped ? location.size() : location.size() - RECORD_HEADER_BYTES)
             .put(
                 location.hash()
                     .asBytes());
@@ -186,16 +222,30 @@ final class PalettizedFileFormat {
     @Nullable
     static RecordLocation decodeIndex(byte[] payloadBytes, Map<Long, RecordLocation> records) throws IOException {
         ByteBuffer payload = ByteBuffer.wrap(payloadBytes);
+        List<RecordGroup> groups = new ArrayList<>();
+        int groupCount = payload.getInt();
+        for (int i = 0; i < groupCount; i++) {
+            long start = Integer.toUnsignedLong(payload.getInt());
+            groups.add(new RecordGroup(start, RECORD_HEADER_BYTES + payload.getInt(), payload.getInt()));
+        }
         int count = payload.getInt();
         RecordLocation names = null;
         for (int i = 0; i < count; i++) {
-            RecordType type = RecordType.findByCode(payload.get());
+            int typeCode = payload.get() & TYPE_MASK;
+            RecordType type = RecordType.findByCode(typeCode & ~GROUPED);
             int key = payload.getInt();
-            long start = Integer.toUnsignedLong(payload.getInt());
-            int size = RECORD_HEADER_BYTES + payload.getInt();
-            byte[] hash = new byte[PAYLOAD_HASH_BYTES];
-            payload.get(hash);
-            RecordLocation location = new RecordLocation(start, size, HashCode.fromBytes(hash));
+            int pointer = payload.getInt();
+            int length = payload.getInt();
+            byte[] hashBytes = new byte[PAYLOAD_HASH_BYTES];
+            payload.get(hashBytes);
+            HashCode hash = HashCode.fromBytes(hashBytes);
+            RecordLocation location;
+            if ((typeCode & GROUPED) != 0) {
+                RecordGroup group = groups.get(pointer);
+                location = new RecordLocation(group.start(), length, hash, group);
+            } else {
+                location = new RecordLocation(Integer.toUnsignedLong(pointer), RECORD_HEADER_BYTES + length, hash);
+            }
             if (type == RecordType.MANAGER_NAMES) {
                 names = location;
             } else {

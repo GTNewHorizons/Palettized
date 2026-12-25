@@ -298,9 +298,9 @@ final class ChunkRecords {
             }
             switch (key.type()) {
                 case TERRAIN -> sectionTag.setByteArray(TerrainFormat.TAG, payload.getValue());
-                case CONTENTS, LOCAL_COLUMN -> mergeTags(readNbt(payload.getValue()), sectionTag);
+                case CONTENTS -> mergeTags(readNbt(payload.getValue()), sectionTag);
                 case MANAGER_DATA -> mergeManagerData(key.manager(), readNbt(payload.getValue()), sectionTag);
-                case COLUMN, MANAGER_NAMES, INDEX -> {}
+                case COLUMN, LOCAL_COLUMN, MANAGER_NAMES, INDEX, GROUP -> {}
             }
         }
         return sectionTag;

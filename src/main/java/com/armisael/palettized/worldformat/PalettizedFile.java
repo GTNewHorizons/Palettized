@@ -51,13 +51,20 @@ import com.google.common.hash.HashCode;
  * index and a trailer. {@link #open} reads the two, or scans the batches of a file that doesn't end in a valid trailer.
  *
  * <p>
- * Any thread may call these methods, the lock is this object. {@link #compact} copies the records without the lock, so
- * reads and writes go on during the copy.
+ * Any thread may call these methods. The lock is this object. {@link #compact} copies the records into groups without
+ * the lock, so reads and writes go on during the copy.
  */
 public final class PalettizedFile implements Closeable {
 
     static final int MIN_DEAD_BYTES = 1 << 20;
     private static final int MAX_LOCAL_COLUMNS = 256;
+    private static final int MAX_LOADED_GROUP_BYTES = 1 << 25;
+    // the groups used last, of all files. Groups of two files can be equal. weakKeys() compares the keys by identity
+    private static final Cache<RecordGroup, GroupPayload> LOADED_GROUPS = CacheBuilder.newBuilder()
+        .weakKeys()
+        .maximumWeight(MAX_LOADED_GROUP_BYTES)
+        .weigher((RecordGroup group, GroupPayload payload) -> Math.max(group.size(), payload.getRawLength()))
+        .build();
 
     private final Path path;
     private final boolean hasSections;
@@ -77,6 +84,8 @@ public final class PalettizedFile implements Closeable {
     private long closingBytes;
     private boolean needsIndex;
     private boolean needsFlush;
+    private boolean hasNewRecords;
+    private long newRecordsStart;
     private final Object flushLock = new Object();
     // the tags of each section by column, for the columns used last
     private final Cache<Integer, SortedMap<Integer, byte[]>> localColumns = CacheBuilder.newBuilder()
@@ -157,7 +166,8 @@ public final class PalettizedFile implements Closeable {
                 uninstalledBytes += size;
             }
         }
-        liveBytes += namesLocation != null ? namesLocation.size() : 0;
+        liveBytes += getSize(namesLocation);
+        newRecordsStart = end;
     }
 
     private void writeHeader() throws IOException {
@@ -210,6 +220,15 @@ public final class PalettizedFile implements Closeable {
         return StoredRecord.decompressUnchecked(frame, header.rawLength());
     }
 
+    private GroupPayload readGroup(RecordGroup group) throws IOException {
+        GroupPayload payload = LOADED_GROUPS.getIfPresent(group);
+        if (payload == null) {
+            payload = StoredRecord.parseGroup(readAt(group.start(), group.size()).array());
+            LOADED_GROUPS.put(group, payload);
+        }
+        return payload;
+    }
+
     private byte[] readPayload(RecordLocation location) throws IOException {
         ByteBuffer record = readAt(location.start(), location.size());
         int rawLength = record.getInt(PalettizedFileFormat.RAW_LENGTH_OFFSET);
@@ -225,6 +244,7 @@ public final class PalettizedFile implements Closeable {
         deadBytes = 0;
         closingBytes = 0;
         needsIndex = true;
+        hasNewRecords = true;
         long skippedBytes = 0;
         boolean isDamaged = false;
         long position = PalettizedFileFormat.HEADER_BYTES;
@@ -308,6 +328,10 @@ public final class PalettizedFile implements Closeable {
             byte[] frame = new byte[header.storedLength()];
             records.get(frame);
             int size = PalettizedFileFormat.RECORD_HEADER_BYTES + header.storedLength();
+            if (header.type() == RecordType.GROUP) {
+                applyGroup(start, size, new GroupPayload(frame, header.rawLength()));
+                continue;
+            }
             long orderKey = PalettizedFileFormat.toOrderKey(header.type(), header.key());
             if (header.type() == RecordType.INDEX) {
                 deadBytes += size;
@@ -327,6 +351,27 @@ public final class PalettizedFile implements Closeable {
             } else {
                 deadBytes += getSize(index.put(orderKey, location));
             }
+        }
+    }
+
+    private void applyGroup(long start, int size, GroupPayload payload) {
+        try {
+            Map<Long, GroupPayload.Slice> members = payload.getMembers();
+            RecordGroup group = new RecordGroup(start, size, members.size());
+            for (Map.Entry<Long, GroupPayload.Slice> member : members.entrySet()) {
+                HashCode hash = PalettizedFileFormat.hashPayload(payload.get(member.getKey()));
+                RecordLocation location = RecordLocation.createMember(
+                    group,
+                    member.getValue()
+                        .length(),
+                    payload.getRawLength(),
+                    hash);
+                deadBytes += getSize(index.put(member.getKey(), location));
+            }
+        } catch (DamagedRecordException exception) {
+            Palettized.LOG.error("file.group.damaged file={} start={}", path, start, exception);
+            deadBytes += size;
+            keepDamagedCopy();
         }
     }
 
@@ -388,7 +433,11 @@ public final class PalettizedFile implements Closeable {
         }
         SortedMap<Integer, byte[]> tags = localColumns.getIfPresent(column);
         if (tags == null) {
-            tags = LocalColumn.decode(readPayload(location));
+            byte[] payload = location.group() == null ? readPayload(location)
+                : StoredRecord.checkHash(
+                    readGroup(location.group()).get(PalettizedFileFormat.packLocalColumnKey(column)),
+                    location.hash());
+            tags = LocalColumn.decode(payload);
             localColumns.put(column, tags);
         }
         return tags;
@@ -500,13 +549,34 @@ public final class PalettizedFile implements Closeable {
         return PalettizedFileFormat.getTypeCode(orderKey) == RecordType.LOCAL_COLUMN.getCode();
     }
 
-    /** Returns the records by order key, in their order in the file. */
+    /** Returns the records by order key. */
     private Map<Long, StoredRecord> readByOrderKey(List<Map.Entry<Long, RecordLocation>> records) throws IOException {
+        Map<Long, StoredRecord> read = new LinkedHashMap<>();
+        List<Map.Entry<Long, RecordLocation>> ungrouped = new ArrayList<>();
+        for (Map.Entry<Long, RecordLocation> record : records) {
+            RecordLocation location = record.getValue();
+            if (location.group() == null) {
+                ungrouped.add(record);
+                continue;
+            }
+            long orderKey = record.getKey();
+            GroupPayload group = readGroup(location.group());
+            read.put(
+                orderKey,
+                new StoredRecord(
+                    toRecordKey(orderKey),
+                    () -> StoredRecord.checkHash(group.get(orderKey), location.hash())));
+        }
+        readUngrouped(ungrouped, read);
+        return read;
+    }
+
+    private void readUngrouped(List<Map.Entry<Long, RecordLocation>> records, Map<Long, StoredRecord> read)
+        throws IOException {
         records.sort(
             Comparator.comparingLong(
                 record -> record.getValue()
                     .start()));
-        Map<Long, StoredRecord> read = new LinkedHashMap<>();
         int first = 0;
         while (first < records.size()) {
             // records next to each other are one read
@@ -542,7 +612,6 @@ public final class PalettizedFile implements Closeable {
             }
             first = last + 1;
         }
-        return read;
     }
 
     private RecordKey toRecordKey(long orderKey) throws IOException {
@@ -707,6 +776,7 @@ public final class PalettizedFile implements Closeable {
         end += bytes.length;
         needsIndex = true;
         needsFlush = true;
+        hasNewRecords = true;
         deadBytes += closingBytes;
         closingBytes = 0;
         if (batch.getNames() != null) {
@@ -772,8 +842,8 @@ public final class PalettizedFile implements Closeable {
         }
     }
 
-    public synchronized boolean hasDeadRecords() {
-        return deadBytes + uninstalledBytes > 0;
+    public synchronized boolean needsCompaction() {
+        return deadBytes + uninstalledBytes > 0 || hasNewRecords;
     }
 
     /** Returns whether the file has more dead bytes than live bytes, and more than {@link #MIN_DEAD_BYTES}. */
@@ -786,27 +856,33 @@ public final class PalettizedFile implements Closeable {
     }
 
     /**
-     * Copies the live records into a new file, column by column, and replaces this file with the new file. Batches
-     * that other threads append during the copy are copied too. When the file can't be replaced, such as while another
-     * program has the file open, this file stays in use.
+     * Copies the live records into a new file as {@link GroupedCopy} does, and replaces this file with the new file.
+     * Batches that other threads append during the copy are copied too. When the file can't be replaced, such as while
+     * another program has the file open, this file stays in use.
+     *
+     * @param isInUse whether the records written since the last compaction stay out of the groups
      */
-    public void compact() throws IOException {
+    public void compact(boolean isInUse) throws IOException {
         Snapshot snapshot;
         synchronized (this) {
-            if (closed || !hasDeadRecords()) {
+            if (closed || !needsCompaction()) {
                 return;
             }
             snapshot = takeSnapshot();
         }
         Path compacted = path.resolveSibling(path.getFileName() + ".tmp");
         try {
-            CompactedFile copy = copyLiveRecords(snapshot, compacted);
+            CompactedFile copy = copyLiveRecords(
+                snapshot,
+                compacted,
+                isInUse ? snapshot.newRecordsStart() : Long.MAX_VALUE);
             synchronized (this) {
                 if (!closed) {
                     long tailDistance = copy.end() - snapshot.end();
                     appendTail(snapshot.end(), compacted);
                     replaceFile(compacted);
                     useCompactedFile(snapshot, copy, tailDistance);
+                    hasNewRecords |= isInUse;
                 }
             }
         } finally {
@@ -821,11 +897,11 @@ public final class PalettizedFile implements Closeable {
         SortedMap<Long, RecordLocation> live = new TreeMap<>(index);
         live.keySet()
             .removeIf(orderKey -> !isInstalled(orderKey));
-        return new Snapshot(live, managerNames, end, deadBytes);
+        return new Snapshot(live, managerNames, end, deadBytes, newRecordsStart);
     }
 
-    private CompactedFile copyLiveRecords(Snapshot snapshot, Path compacted) throws IOException {
-        Map<Long, RecordLocation> moved = new HashMap<>();
+    private CompactedFile copyLiveRecords(Snapshot snapshot, Path compacted, long newRecordsStart) throws IOException {
+        Map<Long, RecordLocation> moved;
         RecordLocation names = null;
         long position = PalettizedFileFormat.HEADER_BYTES;
         try (RandomAccessFile source = new RandomAccessFile(path.toFile(), "r");
@@ -839,31 +915,11 @@ public final class PalettizedFile implements Closeable {
                 names = batch.getNames();
                 position += writeBatch(batch, buffered);
             }
-            BatchWriter batch = new BatchWriter(position);
-            int column = -1;
-            for (Map.Entry<Long, RecordLocation> record : snapshot.live()
-                .entrySet()) {
-                if (PalettizedFileFormat.getColumn(record.getKey()) != column && !batch.isEmpty()) {
-                    moved.putAll(batch.getWritten());
-                    position += writeBatch(batch, buffered);
-                    batch = new BatchWriter(position);
-                }
-                column = PalettizedFileFormat.getColumn(record.getKey());
-                byte[] bytes = new byte[record.getValue()
-                    .size()];
-                source.seek(
-                    record.getValue()
-                        .start());
-                source.readFully(bytes);
-                batch.addCopy(
-                    record.getKey(),
-                    bytes,
-                    record.getValue()
-                        .hash());
-            }
-            if (!batch.isEmpty()) {
-                moved.putAll(batch.getWritten());
-                position += writeBatch(batch, buffered);
+            GroupedCopy copy = new GroupedCopy(source, buffered, position, newRecordsStart);
+            position = copy.copy(snapshot.live());
+            moved = copy.getCopied();
+            if (copy.hasDamagedRecord()) {
+                keepDamagedCopy();
             }
             buffered.flush();
             target.getFD()
@@ -936,14 +992,19 @@ public final class PalettizedFile implements Closeable {
         }
         index = moved;
         if (namesLocation != null) {
-            int size = namesLocation.size();
             namesLocation = namesLocation.start() >= snapshot.end() ? namesLocation.moveBy(tailDistance) : copy.names();
-            liveBytes += namesLocation.size() - size;
         }
+        liveBytes = getSize(namesLocation);
+        for (RecordLocation location : moved.values()) {
+            liveBytes += location.size();
+        }
+        boolean hasTail = end > snapshot.end();
         end += tailDistance;
         deadBytes -= snapshot.deadBytes();
         uninstalledBytes = 0;
         needsFlush = false;
+        hasNewRecords = hasTail;
+        newRecordsStart = copy.end();
     }
 
     /** Appends the index and a trailer when the file changed, and forces the file to disk. */
@@ -1016,8 +1077,8 @@ public final class PalettizedFile implements Closeable {
 
     /** The records to copy into a compacted file, and the state of this file at that moment. */
     @Desugar
-    private record Snapshot(SortedMap<Long, RecordLocation> live, List<String> managerNames, long end,
-        long deadBytes) {}
+    private record Snapshot(SortedMap<Long, RecordLocation> live, List<String> managerNames, long end, long deadBytes,
+        long newRecordsStart) {}
 
     /** Where the records of a {@link Snapshot} are in the compacted file. */
     @Desugar

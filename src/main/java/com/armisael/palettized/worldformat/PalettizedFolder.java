@@ -395,7 +395,7 @@ public final class PalettizedFolder {
         open.stream()
             .filter(opened -> opened.file.isDueForCompaction())
             .min(Comparator.comparingInt(opened -> opened.lastCompactedSave))
-            .ifPresent(this::compact);
+            .ifPresent(opened -> compact(opened, true));
         int finishedSaves;
         synchronized (this) {
             finishedSaves = ++saves;
@@ -407,7 +407,7 @@ public final class PalettizedFolder {
         }
     }
 
-    /** Compacts every open file that has dead records, and closes every open file. A later use opens a file again. */
+    /** Compacts every open file that needs a compaction, and closes every open file. A later use opens a file again. */
     public void close() {
         // a new world can have the folder of a deleted world
         missingFiles.clear();
@@ -416,8 +416,8 @@ public final class PalettizedFolder {
     }
 
     private void compactAndClose(OpenFile opened) {
-        if (opened.file.hasDeadRecords()) {
-            compact(opened);
+        if (opened.file.needsCompaction()) {
+            compact(opened, false);
         }
         closeFile(opened);
     }
@@ -426,11 +426,11 @@ public final class PalettizedFolder {
         return new ArrayList<>(files.values());
     }
 
-    private void compact(OpenFile opened) {
+    private void compact(OpenFile opened, boolean isInUse) {
         synchronized (this) {
             opened.lastCompactedSave = saves;
         }
-        run(opened, "compact", PalettizedFile::compact);
+        run(opened, "compact", file -> file.compact(isInUse));
     }
 
     private void closeFile(OpenFile opened) {

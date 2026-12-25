@@ -284,7 +284,7 @@ class PalettizedFolderTest {
             PalettizedFileFormat.TRAILER_MARKER,
             bytes.getInt(bytes.capacity() - PalettizedFileFormat.TRAILER_BYTES));
         try (PalettizedFile file = PalettizedFile.open(path, false, Collections.emptySet())) {
-            assertFalse(file.hasDeadRecords());
+            assertFalse(file.needsCompaction());
         }
         assertArrayEquals(live, read(CHUNKS[0]));
         assertArrayEquals(new byte[] { 2 }, read(neighbor));

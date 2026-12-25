@@ -3,6 +3,7 @@ package com.armisael.palettized.worldformat;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import javax.annotation.Nullable;
@@ -39,6 +40,45 @@ final class BatchWriter {
         return append(RecordType.INDEX.getCode(), 0, payload, PalettizedFileFormat.hashPayload(payload));
     }
 
+    void addGroup(List<GroupPayload.Member> members) {
+        final int ZSTD_LEVEL = 9;
+        byte[] payload = GroupPayload.encode(members);
+        byte[] frame = Zstd.compress(payload, ZSTD_LEVEL);
+        RecordGroup group = new RecordGroup(
+            nextStart(),
+            PalettizedFileFormat.RECORD_HEADER_BYTES + frame.length,
+            members.size());
+        writeRecord(RecordType.GROUP.getCode(), 0, frame, payload.length);
+        for (GroupPayload.Member member : members) {
+            written.put(
+                member.orderKey,
+                RecordLocation.createMember(group, member.payload.length, payload.length, member.hash));
+        }
+    }
+
+    void addGroupCopy(byte[] record, int memberCount, Map<Long, RecordLocation> members) {
+        RecordGroup group = new RecordGroup(nextStart(), record.length, memberCount);
+        records.write(record, 0, record.length);
+        for (Map.Entry<Long, RecordLocation> member : members.entrySet()) {
+            RecordLocation location = member.getValue();
+            written.put(member.getKey(), new RecordLocation(group.start(), location.size(), location.hash(), group));
+        }
+    }
+
+    /** Adds a record that throws {@link DamagedRecordException} when it is read, also after a scan of the file. */
+    void addDamaged(long orderKey) {
+        final int RAW_LENGTH = 1;
+        byte[] damagedFrame = new byte[1];
+        written.put(
+            orderKey,
+            appendRecord(
+                PalettizedFileFormat.getTypeCode(orderKey),
+                PalettizedFileFormat.toKey(orderKey),
+                damagedFrame,
+                RAW_LENGTH,
+                PalettizedFileFormat.hashPayload(damagedFrame)));
+    }
+
     void addDeletion(long orderKey) {
         byte[] empty = new byte[0];
         deleted.put(
@@ -67,6 +107,11 @@ final class BatchWriter {
             nextStart(),
             PalettizedFileFormat.RECORD_HEADER_BYTES + frame.length,
             hash);
+        writeRecord(typeCode, key, frame, rawLength);
+        return location;
+    }
+
+    private void writeRecord(int typeCode, int key, byte[] frame, int rawLength) {
         byte[] header = ByteBuffer.allocate(PalettizedFileFormat.RECORD_HEADER_BYTES)
             .put((byte) typeCode)
             .putInt(key)
@@ -75,11 +120,14 @@ final class BatchWriter {
             .array();
         records.write(header, 0, header.length);
         records.write(frame, 0, frame.length);
-        return location;
     }
 
     private long nextStart() {
         return start + PalettizedFileFormat.BATCH_HEADER_BYTES + records.size();
+    }
+
+    long getStart() {
+        return start;
     }
 
     boolean isEmpty() {

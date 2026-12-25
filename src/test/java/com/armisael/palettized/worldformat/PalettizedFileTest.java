@@ -35,8 +35,8 @@ class PalettizedFileTest {
 
     private static final String[] MANAGERS = { "first:data", "second:data", "second:other" };
     private static final Set<String> INSTALLED = new HashSet<>(Arrays.asList(MANAGERS));
-    // the corners of a file, and a column inside the file
-    private static final int[][] COLUMNS = { { 0, 0 }, { 31, 0 }, { 0, 31 }, { 31, 31 }, { 12, 7 } };
+    // the corners of a file, and two columns inside the file whose records can be in one group
+    private static final int[][] COLUMNS = { { 0, 0 }, { 31, 0 }, { 0, 31 }, { 31, 31 }, { 12, 7 }, { 13, 4 } };
 
     @TempDir
     Path folder;
@@ -72,9 +72,10 @@ class PalettizedFileTest {
                     palettizedFile = PalettizedFile.open(path, hasSections, INSTALLED);
                 }
                 case 2 -> {
-                    palettizedFile.compact();
-                    assertFalse(palettizedFile.hasDeadRecords());
+                    palettizedFile.compact(false);
+                    assertFalse(palettizedFile.needsCompaction());
                 }
+                case 3 -> palettizedFile.compact(true);
                 default -> model.save(palettizedFile, random);
             }
             model.check(palettizedFile);
@@ -193,8 +194,9 @@ class PalettizedFileTest {
                 }
                 return null;
             });
-            while (!saves.isDone()) {
-                palettizedFile.compact();
+            for (boolean isInUse = false; !saves.isDone(); isInUse = !isInUse) {
+                palettizedFile.compact(isInUse);
+                palettizedFile.flush();
             }
             saves.get();
             model.check(palettizedFile);
@@ -203,6 +205,50 @@ class PalettizedFileTest {
         }
         try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
             model.check(palettizedFile);
+        }
+    }
+
+    /** The largest payloads don't fit in one group together. */
+    @ParameterizedTest
+    @ValueSource(ints = { 1_000, 100_000, 300_000 })
+    void compactionStoresSimilarColumnsTogether(int payloadBytes) throws IOException {
+        final int AREA_SIDE = 4;
+        final int CHANGED_BYTES = 10;
+        RecordKey key = RecordKey.createContents(0);
+        Random random = new Random(payloadBytes);
+        byte[] similar = new byte[payloadBytes];
+        random.nextBytes(similar);
+        Map<Integer, byte[]> payloads = new HashMap<>();
+        try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
+            for (int column = 0; column < AREA_SIDE * AREA_SIDE; column++) {
+                byte[] payload = similar.clone();
+                for (int change = 0; change < CHANGED_BYTES; change++) {
+                    payload[random.nextInt(payloadBytes)]++;
+                }
+                payloads.put(column, payload);
+                Map<RecordKey, byte[]> written = Collections.singletonMap(key, payload);
+                palettizedFile.write(column / AREA_SIDE, column % AREA_SIDE, written, replaced -> true);
+            }
+            long ungroupedSize = Files.size(path);
+            palettizedFile.compact(false);
+            long groupedSize = Files.size(path);
+            boolean fitsInAGroup = payloadBytes * 2 < GroupedCopy.MAX_GROUP_BYTES;
+            assertTrue(groupedSize < (fitsInAGroup ? ungroupedSize * 2 / 3 : ungroupedSize * 11 / 10));
+
+            byte[] changed = payloads.get(0);
+            changed[0]++;
+            palettizedFile.write(0, 0, Collections.singletonMap(key, changed), replaced -> true);
+            palettizedFile.compact(true);
+            assertTrue(palettizedFile.needsCompaction());
+            palettizedFile.compact(false);
+            assertTrue(Files.size(path) <= groupedSize * 11 / 10);
+        }
+        try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
+            for (Map.Entry<Integer, byte[]> payload : payloads.entrySet()) {
+                int column = payload.getKey();
+                Map<RecordKey, byte[]> read = readPayloads(palettizedFile, column / AREA_SIDE, column % AREA_SIDE);
+                assertArrayEquals(payload.getValue(), read.get(key));
+            }
         }
     }
 
@@ -217,15 +263,23 @@ class PalettizedFileTest {
         }
     }
 
-    /** A damaged local column doesn't read as missing sections. Reads throw until the next write of the column. */
-    @Test
-    void damagedLocalColumnIsNotMissing() throws IOException {
+    /**
+     * A damaged local column, alone or in a group, doesn't read as missing sections. Reads throw until the next write
+     * of the column.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void damagedLocalColumnIsNotMissing(boolean isGrouped) throws IOException {
         Map<RecordKey, byte[]> tags = Collections.singletonMap(RecordKey.createSectionTags(3), new byte[] { 1 });
         try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
             palettizedFile.write(0, 0, tags, key -> true);
+            if (isGrouped) {
+                palettizedFile.write(3, 3, tags, key -> true);
+                palettizedFile.compact(false);
+            }
         }
         byte[] file = Files.readAllBytes(path);
-        // damage the first byte of the local column's payload
+        // damage the first byte of the frame that has the local column
         file[PalettizedFileFormat.HEADER_BYTES + PalettizedFileFormat.BATCH_HEADER_BYTES
             + PalettizedFileFormat.RECORD_HEADER_BYTES] ^= 0x55;
         Files.write(path, file);
@@ -236,7 +290,7 @@ class PalettizedFileTest {
             for (byte value = 1; value <= 2; value++) {
                 palettizedFile.write(0, 1, Collections.singletonMap(terrain, new byte[] { value }), key -> true);
             }
-            palettizedFile.compact();
+            palettizedFile.compact(false);
             withoutTrailer = Files.readAllBytes(path);
         }
         Files.write(path, withoutTrailer);
@@ -247,6 +301,67 @@ class PalettizedFileTest {
             palettizedFile.write(0, 0, tags, key -> true);
             assertEquals(tags.keySet(), readPayloads(palettizedFile, 0, 0).keySet());
         }
+    }
+
+    /**
+     * The next save of the same payload replaces the damaged member. A scan of the damaged file loses only its area.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void damagedMemberIsLeftOut(boolean isKeyDamaged) throws IOException {
+        final int PAYLOAD_BYTES = 1000;
+        final int MEMBERS = 3;
+        final int KEY_OFFSET = Integer.BYTES + 1;
+        final int MEMBER_HEADER_BYTES = 9;
+        RecordKey key = RecordKey.createTerrain(0);
+        Random random = new Random(1);
+        List<byte[]> payloads = new ArrayList<>();
+        try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
+            for (int z = 0; z < MEMBERS; z++) {
+                byte[] payload = new byte[PAYLOAD_BYTES];
+                random.nextBytes(payload);
+                payloads.add(payload);
+                palettizedFile.write(0, z, Collections.singletonMap(key, payload), replaced -> true);
+            }
+            palettizedFile.write(31, 31, Collections.singletonMap(key, payloads.get(0)), replaced -> true);
+            palettizedFile.compact(false);
+        }
+        byte[] file = Files.readAllBytes(path);
+        // zstd stores random bytes as they are
+        int firstPayload = findBytes(file, payloads.get(0));
+        int groupStart = firstPayload - Integer.BYTES - MEMBERS * MEMBER_HEADER_BYTES;
+        file[isKeyDamaged ? groupStart + KEY_OFFSET : firstPayload] ^= 0x55;
+        Files.write(path, file);
+
+        byte[] withoutTrailer;
+        try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
+            palettizedFile.write(0, 1, Collections.singletonMap(key, new byte[] { 1 }), replaced -> true);
+            palettizedFile.compact(false);
+            withoutTrailer = Files.readAllBytes(path);
+        }
+        Files.write(path, withoutTrailer);
+        try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
+            assertThrows(IOException.class, () -> readPayloads(palettizedFile, 0, 0));
+            assertArrayEquals(new byte[] { 1 }, readPayloads(palettizedFile, 0, 1).get(key));
+            assertArrayEquals(payloads.get(2), readPayloads(palettizedFile, 0, 2).get(key));
+            palettizedFile.write(0, 0, Collections.singletonMap(key, payloads.get(0)), replaced -> true);
+            assertArrayEquals(payloads.get(0), readPayloads(palettizedFile, 0, 0).get(key));
+        }
+
+        Files.write(path, Arrays.copyOf(file, file.length - 1));
+        try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
+            assertTrue(readPayloads(palettizedFile, 0, 2).isEmpty());
+            assertArrayEquals(payloads.get(0), readPayloads(palettizedFile, 31, 31).get(key));
+        }
+    }
+
+    private static int findBytes(byte[] file, byte[] bytes) {
+        for (int start = 0; start + bytes.length <= file.length; start++) {
+            if (Arrays.equals(bytes, Arrays.copyOfRange(file, start, start + bytes.length))) {
+                return start;
+            }
+        }
+        throw new AssertionError("The file doesn't have the bytes");
     }
 
     /** A save keeps the tags of the other sections in the column. When reading those tags fails, the save fails too. */
@@ -303,8 +418,8 @@ class PalettizedFileTest {
             assertEquals(payloads.keySet(), readPayloads(palettizedFile, 0, 0).keySet());
         }
         try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, remaining)) {
-            assertTrue(palettizedFile.hasDeadRecords());
-            palettizedFile.compact();
+            assertTrue(palettizedFile.needsCompaction());
+            palettizedFile.compact(false);
         }
         try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
             assertEquals(Collections.singleton(remainingKey), readPayloads(palettizedFile, 0, 0).keySet());

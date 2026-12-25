@@ -11,7 +11,8 @@ public enum RecordType {
     MANAGER_DATA(4),
     MANAGER_NAMES(5),
     INDEX(6),
-    LOCAL_COLUMN(7);
+    LOCAL_COLUMN(7),
+    GROUP(8);
 
     private final int code;
 
