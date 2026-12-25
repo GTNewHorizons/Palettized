@@ -76,6 +76,7 @@ public final class PalettizedFile implements Closeable {
     private long closingBytes;
     private boolean needsIndex;
     private boolean needsFlush;
+    private final Object flushLock = new Object();
     // the tags of each section by column, for the columns used last
     private final Cache<Integer, SortedMap<Integer, byte[]>> localColumns = CacheBuilder.newBuilder()
         .maximumSize(MAX_LOCAL_COLUMNS)
@@ -736,8 +737,15 @@ public final class PalettizedFile implements Closeable {
         deadBytes += getSize(previous);
     }
 
-    /** Forces the batches written so far to disk. Reads and writes don't wait for the disk. */
+    /** Forces the batches written so far to disk. Reads, writes, and compactions don't wait for the disk. */
     public void flush() throws IOException {
+        // a flush on another thread clears `needsFlush` before the batches are on disk. Wait for that flush
+        synchronized (flushLock) {
+            flushBatches();
+        }
+    }
+
+    private void flushBatches() throws IOException {
         RandomAccessFile flushed;
         FileDescriptor descriptor;
         synchronized (this) {
@@ -752,13 +760,14 @@ public final class PalettizedFile implements Closeable {
             descriptor.sync();
         } catch (SyncFailedException exception) {
             synchronized (this) {
-                // close() and compact() force the bytes to disk before they close the file
-                if (closed || file != flushed) {
-                    return;
+                if (!closed && file == flushed) {
+                    needsFlush = true;
+                    throw exception;
                 }
-                needsFlush = true;
             }
-            throw exception;
+            // the file was closed during the sync. close() and compact() force the bytes to disk, unless compact()
+            // can't replace the file. `needsFlush` is true then, and the reopened file is flushed
+            flushBatches();
         }
     }
 
@@ -893,6 +902,10 @@ public final class PalettizedFile implements Closeable {
         file.close();
         try {
             Files.move(compacted, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException exception) {
+            // a flush of the closed file can fail on another thread. Flush the reopened file
+            needsFlush = true;
+            throw exception;
         } finally {
             reopen();
         }

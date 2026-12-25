@@ -411,9 +411,8 @@ public final class PalettizedFolder {
     public void close() {
         // a new world can have the folder of a deleted world
         missingFiles.clear();
-        for (OpenFile opened : copyOpenFiles()) {
-            compactAndClose(opened);
-        }
+        copyOpenFiles().parallelStream()
+            .forEach(this::compactAndClose);
     }
 
     private void compactAndClose(OpenFile opened) {

@@ -2,7 +2,6 @@ package com.armisael.palettized.world;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.InterruptedIOException;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.Collections;
@@ -32,8 +31,8 @@ import com.armisael.palettized.worldformat.StoredRecord;
 import com.falsepattern.chunk.api.DataRegistry;
 
 /**
- * Reads and writes the chunks of one dimension in its Palettized files. Flushes, compactions and closes run on a thread
- * of their own.
+ * Reads and writes the chunks of one dimension in its Palettized files. A thread of its own compacts and closes the
+ * files after a save.
  */
 public final class ChunkStorage {
 
@@ -332,20 +331,7 @@ public final class ChunkStorage {
 
     /** Forces each finished write to disk, and waits until that is done. */
     public void flush() throws IOException {
-        try {
-            // a flush that the thread runs already could have taken a file whose bytes aren't on disk yet
-            MAINTENANCE.submit(() -> {
-                palettizedFolder.flush();
-                return null;
-            })
-                .get();
-        } catch (ExecutionException exception) {
-            throw new IOException("Files of " + dimensionFolder + " can't be flushed", exception.getCause());
-        } catch (InterruptedException exception) {
-            Thread.currentThread()
-                .interrupt();
-            throw new InterruptedIOException("Flush of " + dimensionFolder + " was interrupted");
-        }
+        palettizedFolder.flush();
     }
 
     /**
