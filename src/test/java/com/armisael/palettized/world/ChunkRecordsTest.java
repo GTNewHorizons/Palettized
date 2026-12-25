@@ -146,7 +146,10 @@ class ChunkRecordsTest {
         NBTTagList sections = new NBTTagList();
         sections.appendTag(createSection(0));
         NBTTagCompound section = createSection(4);
-        section.setTag("mod", createManagerDomain("section"));
+        NBTTagCompound sectionDomain = createManagerDomain("section");
+        // a region file from before the removal of a manager has the manager's data
+        sectionDomain.setTag("removed", createManagerDomain("data"));
+        section.setTag("mod", sectionDomain);
         // a privileged manager writes into the section tag itself
         section.setByteArray("PrivilegedData", new byte[] { 1, 2 });
         sections.appendTag(section);

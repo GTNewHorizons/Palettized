@@ -29,8 +29,8 @@ import cpw.mods.fml.common.WorldAccessContainer;
 /**
  * Signs level.dat after the world's conversion pass, and stores the table of {@link SavedValueNumbers} there. When a
  * world loads without the signature, {@link WorldConversion} converts the world to Palettized files before a chunk
- * loads. level.dat also lists the {@link ChunkConverter}s that ran on the world. A new converter runs
- * on the whole world.
+ * loads. level.dat also lists the {@link ChunkConverter}s that ran on the world. A new converter runs on every chunk of
+ * a world with the signature.
  */
 public class PalettizedCoreContainer extends DummyModContainer implements WorldAccessContainer {
 
@@ -70,13 +70,14 @@ public class PalettizedCoreContainer extends DummyModContainer implements WorldA
             .stream()
             .filter(converter -> !finished.hasKey(converter.getName()))
             .collect(Collectors.toList());
-        if (!newConverters.isEmpty()) {
-            failedFiles += WorldConversion.convertSavedChunks(saveDirectory, newConverters)
-                .failedFiles();
-        }
         if (!SIGNATURE.equals(tag.getString(FORMAT_TAG))) {
+            // an interrupted conversion leaves Palettized files whose chunks the converters changed. Don't run the
+            // converters on those files again
             failedFiles += WorldConversion
                 .convert(saveDirectory, DataRegistry.getRegisteredManagers(), PalettizedChunks.getConverters())
+                .failedFiles();
+        } else if (!newConverters.isEmpty()) {
+            failedFiles += WorldConversion.convertSavedChunks(saveDirectory, newConverters)
                 .failedFiles();
         }
         // the game would generate the chunks of a file that isn't converted again

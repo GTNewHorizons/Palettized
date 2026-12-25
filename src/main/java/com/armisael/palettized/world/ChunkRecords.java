@@ -289,7 +289,8 @@ final class ChunkRecords {
      * has no tags.
      */
     static NBTTagCompound mergeSection(int sectionY, Map<RecordKey, byte[]> payloads) throws IOException {
-        NBTTagCompound sectionTag = new NBTTagCompound();
+        byte[] tags = payloads.get(RecordKey.createSectionTags(sectionY));
+        NBTTagCompound sectionTag = tags != null ? readNbt(tags) : new NBTTagCompound();
         for (Map.Entry<RecordKey, byte[]> payload : payloads.entrySet()) {
             RecordKey key = payload.getKey();
             if (key.sectionY() != sectionY) {
