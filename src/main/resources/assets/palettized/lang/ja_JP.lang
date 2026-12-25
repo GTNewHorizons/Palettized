@@ -1,0 +1,7 @@
+palettized.conversion.title=パレット化中...
+palettized.conversion.progress=%2$s個のリージョンファイルのうち%1$s個、%3$s個のチャンクが変換されました (%4$s秒)
+palettized.chunkapi.install.1=このワールドはパレット化形式に変換されます。
+palettized.chunkapi.install.2=ワールドの読み込み時に、すべてのチャンクが変換されます。時間がかかる場合があります。
+palettized.chunkapi.uninstall.1=このワールドはパレット化形式で保存されました。
+palettized.chunkapi.uninstall.2=Palettizedがインストールされていない状態でこのワールドを読み込むと、チャンクデータが失われます。
+palettized.chunkapi.version_change=別のバージョンのパレット化形式で保存されたチャンクを読み込むと、空の状態になります。
