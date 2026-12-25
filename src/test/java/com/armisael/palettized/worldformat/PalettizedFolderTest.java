@@ -250,7 +250,7 @@ class PalettizedFolderTest {
     @Test
     void finishedSaveCompactsAFileThatIsDue() throws IOException {
         final int SAVES = 20;
-        final int PAYLOAD_BYTES = 1000;
+        final int PAYLOAD_BYTES = PalettizedFile.MIN_DEAD_BYTES / 10;
         Random random = new Random(1);
         byte[] payload = new byte[PAYLOAD_BYTES];
         for (int save = 0; save < SAVES; save++) {

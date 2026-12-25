@@ -56,6 +56,7 @@ import com.google.common.hash.HashCode;
  */
 public final class PalettizedFile implements Closeable {
 
+    static final int MIN_DEAD_BYTES = 1 << 20;
     private static final int MAX_LOCAL_COLUMNS = 256;
 
     private final Path path;
@@ -775,9 +776,9 @@ public final class PalettizedFile implements Closeable {
         return deadBytes + uninstalledBytes > 0;
     }
 
-    /** Returns whether the file has more dead bytes than live bytes. */
+    /** Returns whether the file has more dead bytes than live bytes, and more than {@link #MIN_DEAD_BYTES}. */
     public synchronized boolean isDueForCompaction() {
-        return deadBytes + uninstalledBytes > liveBytes;
+        return deadBytes + uninstalledBytes > Math.max(liveBytes, MIN_DEAD_BYTES);
     }
 
     public boolean isClosed() {
