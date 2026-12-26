@@ -15,6 +15,7 @@ import com.github.bsideup.jabel.Desugar;
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizon.gtnhlib.api.blockstate.IBlockStateStorage;
+import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 
 /**
  * {@code StateStorage} is Palettized's {@link IBlockStateStorage}. It gives each {@link BlockState} the ID that the
@@ -107,6 +108,11 @@ public final class StateStorage implements IBlockStateStorage {
         }
         world.markAndNotifyBlock(x, y, z, chunk, block, block, flags);
         return true;
+    }
+
+    @Override
+    public PalettizedArray<BlockState> getSectionStates(ExtendedBlockStorage section) {
+        return ((PalettizedSection) section).palettized$getStates();
     }
 
     @Nullable
