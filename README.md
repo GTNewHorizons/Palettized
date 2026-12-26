@@ -12,9 +12,7 @@ Palettized config (WIP).
 2. **Section palette:** Each section uses a palette to represent its blocks.
 3. **Light:** Sections with uniform skylight or block light represent themselves by only one number.
 4. **Biomes:** Chunks with one biome share the same small object. Chunks with more than one biome use a palette.
-5. **Height map:** The height map of a chunk is saved as a palette of each height's distance above the chunk's lowest.
-   In memory it stays vanilla's array, so other mods read it as before.
-6. **Saved block properties:** A block can have properties beyond its metadata, like modern Blockstates. Palettized 
+5. **Saved block properties:** A block can have properties beyond its metadata, like modern Blockstates. Palettized 
    saves their values in the section's palette. Saved property names are stored globally in `level.dat`.
 
 ## API
@@ -23,7 +21,7 @@ Palettized config (WIP).
   [GTNHLib](https://github.com/GTNewHorizons/GTNHLib) (`BlockStates`). Palettized is the storage behind that API, and
   doesn't add a block state API of its own.
 - `PalettizedChunks` reads and writes saved chunks and sections, for mods that used to read region files. A mod can also
-  register a `ChunkConverter` to add its own data to an Anvil world while it is converted.
+  register a `ChunkConverter` to add its own data to a world that was saved without the mod.
 - `PalettizedSections` reads the blocks of a saved section.
 
 ## World compatibility

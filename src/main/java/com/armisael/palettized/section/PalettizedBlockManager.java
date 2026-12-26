@@ -18,7 +18,6 @@ import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import com.armisael.palettized.Palettized;
 import com.armisael.palettized.biome.ColumnBiomes;
 import com.armisael.palettized.biome.PalettizedColumn;
-import com.armisael.palettized.height.ColumnHeights;
 import com.armisael.palettized.state.StateStorage;
 import com.falsepattern.chunk.api.DataManager;
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
@@ -26,20 +25,16 @@ import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 
 /**
- * Saves and sends section palettes ({@link PalettizedFormat}), section light ({@link SectionLight}) and column
- * biomes ({@link ColumnBiomes}), and saves column heights ({@link ColumnHeights}). {@link Palettized#postInit}
- * disables the managers of EndlessIDs and vanilla that saved these. Sections saved by EndlessIDs load through
- * {@link EndlessIdsFormat}.
+ * Saves and sends section palettes ({@link PalettizedSectionFormat}), section light ({@link SectionLight}) and column
+ * biomes ({@link ColumnBiomes}). {@link Palettized#postInit} disables the managers of EndlessIDs and vanilla that saved
+ * these.
  */
 public final class PalettizedBlockManager implements DataManager.SubChunkDataManager, DataManager.ChunkDataManager,
     DataManager.PacketDataManager, DataManager.CubicPacketDataManager, DataManager.BlockPacketDataManager {
 
-    private static final int SECTIONS = 16;
+    public static final int SAVE_VERSION = 1;
 
-    // ChunkAPI warns and backs the world up when the version changes, so the version is the save layout and changes
-    // only with the format
-    private static final int SAVE_VERSION = 2;
-    private static final String LIGHT_POPULATED_TAG = "LightPopulated";
+    private static final int SECTIONS = 16;
 
     @Override
     public String domain() {
@@ -92,23 +87,17 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
 
     @Override
     public void writeSubChunkToNBT(Chunk chunk, ExtendedBlockStorage section, NBTTagCompound sectionTag) {
-        PalettizedFormat.writeNbt(section, sectionTag);
-        SectionLight.writeNbt(chunk, section, sectionTag);
+        PalettizedSectionFormat.writeNbt(section, sectionTag);
     }
 
     @Override
     public void readSubChunkFromNBT(Chunk chunk, ExtendedBlockStorage section, NBTTagCompound sectionTag) {
-        if (PalettizedFormat.hasPalette(sectionTag)) {
-            PalettizedFormat.readNbt(chunk, section, sectionTag);
-        } else {
-            EndlessIdsFormat.readSectionNbt(section, sectionTag);
-        }
-        SectionLight.readNbt(chunk, section, sectionTag);
+        PalettizedSectionFormat.readNbt(chunk, section, sectionTag);
     }
 
     @Override
     public void cloneSubChunk(Chunk fromChunk, ExtendedBlockStorage from, ExtendedBlockStorage to) {
-        PalettizedFormat.copySection(from, to);
+        PalettizedSectionFormat.copySection(from, to);
         SectionLight.copySection(from, to);
     }
 
@@ -123,11 +112,9 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
         PalettizedColumn column = (PalettizedColumn) chunk;
         column.palettized$narrowBiomes();
         ColumnBiomes.writeNbt(column.palettized$getBiomes(), levelTag);
-        ColumnHeights.writeNbt(chunk.heightMap, levelTag);
-        levelTag.setBoolean(LIGHT_POPULATED_TAG, chunk.isLightPopulated);
     }
 
-    /** A damaged biome tag leaves the biomes unset, and a damaged height tag leaves the heights at 0. */
+    /** A damaged biome tag leaves the biomes unset. */
     @Override
     public void readChunkFromNBT(Chunk chunk, NBTTagCompound levelTag) {
         PalettizedColumn column = (PalettizedColumn) chunk;
@@ -137,33 +124,24 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
             Palettized.LOG.error("biomes.damaged chunkX={} chunkZ={}", chunk.xPosition, chunk.zPosition, exception);
             column.palettized$setBiomes(ColumnBiomes.getUnset());
         }
-        try {
-            chunk.heightMap = ColumnHeights.readNbt(levelTag);
-        } catch (IllegalArgumentException exception) {
-            Palettized.LOG.error("heights.damaged chunkX={} chunkZ={}", chunk.xPosition, chunk.zPosition, exception);
-            chunk.heightMap = new int[ColumnHeights.SIZE];
-        }
-        chunk.isLightPopulated = levelTag.getBoolean(LIGHT_POPULATED_TAG);
     }
 
     @Override
     public void cloneChunk(Chunk from, Chunk to) {
         PalettizedArray<?> biomes = ((PalettizedColumn) from).palettized$getBiomes();
         ((PalettizedColumn) to).palettized$setBiomes(ColumnBiomes.copy(biomes));
-        to.heightMap = from.heightMap.clone();
-        to.isLightPopulated = from.isLightPopulated;
     }
 
     @Override
     public int maxPacketSize() {
-        return SECTIONS * (PalettizedFormat.MAX_SECTION_PACKET_BYTES + SectionLight.MAX_SECTION_PACKET_BYTES)
+        return SECTIONS * (PalettizedSectionFormat.MAX_SECTION_PACKET_BYTES + SectionLight.MAX_SECTION_PACKET_BYTES)
             + ColumnBiomes.MAX_PACKET_BYTES;
     }
 
     // biomes go only in the first packet of a chunk
     @Override
     public void writeToBuffer(Chunk chunk, int subChunkMask, boolean forceUpdate, ByteBuffer buffer) {
-        PalettizedFormat.writeChunkPacket(chunk, subChunkMask, buffer);
+        PalettizedSectionFormat.writeChunkPacket(chunk, subChunkMask, buffer);
         SectionLight.writeChunkPacket(chunk, subChunkMask, buffer);
         if (forceUpdate) {
             ColumnBiomes.writePacket(((PalettizedColumn) chunk).palettized$getBiomes(), buffer);
@@ -172,7 +150,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
 
     @Override
     public void readFromBuffer(Chunk chunk, int subChunkMask, boolean forceUpdate, ByteBuffer buffer) {
-        PalettizedFormat.readChunkPacket(chunk, subChunkMask, buffer);
+        PalettizedSectionFormat.readChunkPacket(chunk, subChunkMask, buffer);
         SectionLight.readChunkPacket(chunk, subChunkMask, buffer);
         if (forceUpdate) {
             ((PalettizedColumn) chunk).palettized$setBiomes(ColumnBiomes.readPacket(buffer));
@@ -181,18 +159,18 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
 
     @Override
     public int maxPacketSizeCubic() {
-        return PalettizedFormat.MAX_SECTION_PACKET_BYTES + SectionLight.MAX_SECTION_PACKET_BYTES;
+        return PalettizedSectionFormat.MAX_SECTION_PACKET_BYTES + SectionLight.MAX_SECTION_PACKET_BYTES;
     }
 
     @Override
     public void writeToBuffer(Chunk chunk, ExtendedBlockStorage section, ByteBuffer buffer) {
-        PalettizedFormat.writeSectionPacket(section, buffer);
+        PalettizedSectionFormat.writeSectionPacket(section, buffer);
         SectionLight.writeSectionPacket(chunk, section, buffer);
     }
 
     @Override
     public void readFromBuffer(Chunk chunk, ExtendedBlockStorage section, ByteBuffer buffer) {
-        PalettizedFormat.readSectionPacket(section, buffer);
+        PalettizedSectionFormat.readSectionPacket(section, buffer);
         SectionLight.readSectionPacket(chunk, section, buffer);
     }
 

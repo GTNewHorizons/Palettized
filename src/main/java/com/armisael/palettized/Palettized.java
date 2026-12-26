@@ -12,8 +12,10 @@ import org.apache.logging.log4j.Logger;
 import com.armisael.palettized.section.PalettizedBlockManager;
 import com.armisael.palettized.state.SavedValueNumbers;
 import com.armisael.palettized.state.StateStorage;
+import com.armisael.palettized.world.ChunkStorage;
 import com.falsepattern.chunk.api.DataRegistry;
 import com.falsepattern.endlessids.config.GeneralConfig;
+import com.github.luben.zstd.util.Native;
 
 import cpw.mods.fml.common.Mod;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
@@ -48,7 +50,8 @@ public class Palettized {
     }
 
     /**
-     * @throws IllegalStateException if the {@code extendBlockItem} or {@code extendBiome} setting of EndlessIDs is off
+     * @throws IllegalStateException if the {@code extendBlockItem} or {@code extendBiome} setting of EndlessIDs is off,
+     *                               or zstd-jni doesn't load
      */
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
@@ -63,6 +66,14 @@ public class Palettized {
         if (!GeneralConfig.extendBiome) {
             throw new IllegalStateException(
                 "Palettized needs the extendBiome setting of EndlessIDs (expected extendBiome=true in the config of EndlessIDs)");
+        }
+        // a chunk save would fail on the file IO thread, after the world is loaded
+        try {
+            Native.load();
+        } catch (UnsatisfiedLinkError | NoClassDefFoundError error) {
+            throw new IllegalStateException(
+                "Palettized needs zstd-jni to save chunks (expected a GTNHLib version that has zstd-jni)",
+                error);
         }
     }
 
@@ -82,7 +93,6 @@ public class Palettized {
         DataRegistry.disableDataManager(ENDLESS_IDS, "biome");
         DataRegistry.disableDataManager(MINECRAFT, "blocklight");
         DataRegistry.disableDataManager(MINECRAFT, "skylight");
-        DataRegistry.disableDataManager(MINECRAFT, "lighting");
     }
 
     // FML doesn't call `PalettizedCoreContainer.readData()` for a new dedicated server world
@@ -102,9 +112,11 @@ public class Palettized {
         }
     }
 
-    // the client writes the level.dat of a new singleplayer world before that world's server starts
+    // the client writes the level.dat of a new singleplayer world before that world's server starts. The game can exit
+    // or load another world after this event
     @Mod.EventHandler
     public void serverStopped(FMLServerStoppedEvent event) {
         SavedValueNumbers.unloadWorld();
+        ChunkStorage.closeAll();
     }
 }

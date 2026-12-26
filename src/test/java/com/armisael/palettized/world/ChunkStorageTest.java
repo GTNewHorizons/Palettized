@@ -1,0 +1,170 @@
+package com.armisael.palettized.world;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagList;
+import net.minecraft.world.ChunkCoordIntPair;
+import net.minecraft.world.ChunkPosition;
+import net.minecraftforge.common.util.Constants;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Checks that {@link ChunkStorage} doesn't replace a chunk that it couldn't read. */
+class ChunkStorageTest {
+
+    @TempDir
+    Path folder;
+
+    @AfterEach
+    void closeFiles() {
+        ChunkStorage.closeAll();
+    }
+
+    /** After a read that fails, the game generates the chunk again and saves the new chunk. */
+    @Test
+    void generatedChunkDoesNotReplaceAnUnreadableChunk() throws IOException {
+        final int VERSION_OFFSET = 7;
+        ChunkStorage.of(folder.toFile())
+            .writeChunk(0, 0, createChunk("original"));
+        ChunkStorage.closeAll();
+        Path file = folder.resolve("region/r.0.0.palettized");
+        byte[] original = Files.readAllBytes(file);
+        byte[] unreadable = original.clone();
+        unreadable[VERSION_OFFSET]++;
+        Files.write(file, unreadable);
+
+        ChunkStorage storage = ChunkStorage.of(folder.toFile());
+        assertFalse(storage.canLoadChunk(0, 0));
+        assertThrows(IOException.class, () -> storage.loadChunk(0, 0));
+        // another program had the file open, and closed it
+        Files.write(file, original);
+        // a read of another mod doesn't make the generated chunk the saved one
+        assertNotNull(storage.readChunk(0, 0));
+        storage.writeChunk(0, 0, createChunk("generated"));
+        assertArrayEquals(original, Files.readAllBytes(file));
+
+        assertNotNull(storage.loadChunk(0, 0));
+        storage.writeChunk(0, 0, createChunk("changed"));
+        assertFalse(Arrays.equals(original, Files.readAllBytes(file)));
+    }
+
+    /** The game saves an unchanged chunk only once, so a save that fails is written when the file is free again. */
+    @Test
+    void failedSaveIsWrittenLater() throws IOException {
+        Path file = folder.resolve("region/r.0.0.palettized");
+        Files.createDirectories(file);
+        ChunkStorage storage = ChunkStorage.of(folder.toFile());
+        storage.writeChunk(0, 0, createChunk("first"));
+        storage.writeChunk(0, 0, createChunk("second"));
+        assertEquals("second", readContent(storage.loadChunk(0, 0)));
+        Files.delete(file);
+
+        ChunkStorage.closeAll();
+
+        assertEquals("second", readContent(storage.loadChunk(0, 0)));
+        assertTrue(Files.isRegularFile(file));
+    }
+
+    /** A damaged record loads as missing, and the next save replaces it. A copy of the file keeps the record. */
+    @Test
+    void damagedRecordStaysInACopy() throws IOException {
+        // the header of the file, of the batch, and of the record
+        final int FRAME_OFFSET = 8 + 16 + 21;
+        NBTTagList entities = new NBTTagList();
+        entities.appendTag(createChunk("entity"));
+        NBTTagCompound sectionTag = new NBTTagCompound();
+        sectionTag.setTag("Entities", entities);
+        ChunkStorage storage = ChunkStorage.of(folder.toFile());
+        storage.writeSection(0, 0, 0, sectionTag);
+        ChunkStorage.closeAll();
+        Path file = folder.resolve("region/z.0.0.0.palettized");
+        byte[] damaged = Files.readAllBytes(file);
+        damaged[FRAME_OFFSET]++;
+        Files.write(file, damaged);
+
+        assertFalse(
+            storage.readSection(0, 0, 0)
+                .hasKey("Entities"));
+        storage.writeSection(0, 0, 0, new NBTTagCompound());
+
+        assertArrayEquals(damaged, Files.readAllBytes(folder.resolve("region/z.0.0.0.palettized.damaged")));
+    }
+
+    /** A file that can't be written doesn't stop the saves in the other files. */
+    @Test
+    void failedFileDoesNotStopTheOtherFiles() throws IOException {
+        final int CHUNKS_PER_SIDE = 32;
+        Files.createDirectories(folder.resolve("region/r.0.0.palettized"));
+        ChunkStorage storage = ChunkStorage.of(folder.toFile());
+        Map<ChunkCoordIntPair, NBTTagCompound> columns = new LinkedHashMap<>();
+        for (int region = -1; region <= 1; region++) {
+            columns.put(new ChunkCoordIntPair(region * CHUNKS_PER_SIDE, 0), createChunk("column"));
+        }
+
+        assertThrows(IOException.class, () -> storage.writeColumns(columns));
+
+        assertEquals("column", readContent(storage.readColumn(-CHUNKS_PER_SIDE, 0)));
+        assertEquals("column", readContent(storage.readColumn(CHUNKS_PER_SIDE, 0)));
+    }
+
+    /**
+     * A mod that saves by section can save sections above vanilla's height. A save of the chunk replaces only the
+     * sections below.
+     */
+    @Test
+    void chunkSaveKeepsASectionAboveItsHeight() throws IOException {
+        final int SECTION_Y = 20;
+        final int HIGHEST_SECTION = 15;
+        ChunkStorage storage = ChunkStorage.of(folder.toFile());
+        NBTTagList entities = new NBTTagList();
+        entities.appendTag(createChunk("entity"));
+        NBTTagCompound sectionTag = new NBTTagCompound();
+        sectionTag.setInteger("population", 3);
+        sectionTag.setTag("Entities", entities);
+        storage.writeColumn(0, 0, createChunk("column"));
+        storage.writeSection(0, HIGHEST_SECTION, 0, sectionTag);
+        storage.writeSection(0, SECTION_Y, 0, sectionTag);
+        assertEquals("column", readContent(storage.readColumn(0, 0)));
+
+        storage.writeChunk(0, 0, createChunk("chunk"));
+
+        assertEquals(sectionTag, storage.readSection(0, SECTION_Y, 0));
+        assertEquals(Collections.singletonList(new ChunkPosition(0, SECTION_Y, 0)), storage.listSections());
+        NBTTagCompound chunkTag = storage.loadChunk(0, 0);
+        assertEquals("chunk", readContent(chunkTag));
+        assertEquals(
+            0,
+            chunkTag.getCompoundTag("Level")
+                .getTagList("Sections", Constants.NBT.TAG_COMPOUND)
+                .tagCount());
+    }
+
+    private static String readContent(NBTTagCompound chunkTag) {
+        return chunkTag.getCompoundTag("Level")
+            .getString("content");
+    }
+
+    private static NBTTagCompound createChunk(String content) {
+        NBTTagCompound level = new NBTTagCompound();
+        level.setString("content", content);
+        NBTTagCompound chunkTag = new NBTTagCompound();
+        chunkTag.setTag("Level", level);
+        return chunkTag;
+    }
+}

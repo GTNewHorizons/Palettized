@@ -32,10 +32,11 @@ public interface PalettizedSection {
     void palettized$setStates(PalettizedArray<BlockState> states);
 
     /**
-     * when blocks changed since the last call or the last {@link #palettized$setStates}
-     * Drops the states that no block has, and stores the indices in the fewest bits.
+     * Returns the blocks and the light for a save, without a copy. The section copies an array before its next write
+     * into the array, so another thread can read the snapshot. States that no block has are dropped, and a light layer
+     * whose entries all have one value loses its array.
      */
-    void palettized$narrowChangedStates();
+    Terrain<BlockState> palettized$takeSnapshot();
 
     /**
      * Sets the block and metadata of an entry in one step with the default saved values, and updates the block counts.
@@ -46,9 +47,6 @@ public interface PalettizedSection {
 
     /** Sets the state of an entry, and updates the block counts. */
     void palettized$setState(int x, int y, int z, BlockState state);
-
-    /** Drops the array of each light layer whose entries all have one value. */
-    void palettized$narrowLight();
 
     /**
      * Returns the layer's {@link SectionLight#BYTES} bytes, which callers don't write into, or {@code null} for the sky
