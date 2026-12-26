@@ -45,6 +45,7 @@ import org.apache.logging.log4j.Level;
 
 import com.armisael.palettized.Palettized;
 import com.armisael.palettized.api.ChunkConverter;
+import com.armisael.palettized.biome.ColumnBiomes;
 import com.armisael.palettized.section.TerrainFormat;
 import com.armisael.palettized.worldformat.PalettizedFile;
 import com.armisael.palettized.worldformat.PalettizedFolder;
@@ -58,7 +59,7 @@ import com.google.common.io.ByteStreams;
  * Converts every region file of a save into a region file of Palettized with the chunks' columns, and a zone file with
  * their sections. The sections of a region file are in vanilla's or EndlessIDs' tags. Each thread
  * converts one region file at a time, and reads the two new files back. The new files are in the dimension's region
- * folder too. Once every file of a dimension is converted, the {@code .mca} and {@code .mcr} files of the folder are
+ * folder too. Once every file of a dimension is converted, the {@code .mca} files of the folder are
  * deleted, except a file with a chunk that can't be read. When a file of the dimension fails, they stay, and the next
  * pass converts the whole dimension again.
  */
@@ -281,20 +282,13 @@ public final class WorldConversion {
     private static void deleteOldFiles(Path folder, Set<Path> keptFiles) throws IOException {
         List<Path> paths;
         try (Stream<Path> found = Files.list(folder)) {
-            paths = found.filter(path -> isOldFile(path) && !keptFiles.contains(path))
+            paths = found
+                .filter(path -> isRegionFile(path, WorldConversion::isAnvilRegion) && !keptFiles.contains(path))
                 .collect(Collectors.toList());
         }
         for (Path path : paths) {
             Files.delete(path);
         }
-    }
-
-    // vanilla leaves the `.mcr` files of a save from before Anvil beside the `.mca` files
-    private static boolean isOldFile(Path path) {
-        String name = path.getFileName()
-            .toString();
-        return (REGION_FILE_NAME.matcher(name)
-            .matches() || name.endsWith(".mcr")) && Files.isRegularFile(path);
     }
 
     @Desugar
@@ -441,6 +435,7 @@ public final class WorldConversion {
             try {
                 chunkTag = readChunkTag(sectors);
                 convertTerrain(chunkTag);
+                ColumnBiomes.convertNbt(chunkTag.getCompoundTag(ChunkRecords.LEVEL));
             } catch (IOException | RuntimeException exception) {
                 // for a damaged tag in a record that decompresses, vanilla's NBT reader throws ReportedException,
                 // NullPointerException or NegativeArraySizeException

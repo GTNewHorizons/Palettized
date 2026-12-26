@@ -1,5 +1,6 @@
 package com.armisael.palettized.world;
 
+import static com.armisael.palettized.api.TestArrays.readValues;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -40,6 +41,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import com.armisael.palettized.api.ChunkConverter;
 import com.armisael.palettized.api.PalettizedSections;
+import com.armisael.palettized.biome.ColumnBiomes;
 import com.armisael.palettized.section.EndlessIdsFormat;
 import com.armisael.palettized.section.TerrainFormat;
 import com.armisael.palettized.section.TestSections;
@@ -55,11 +57,12 @@ class WorldConversionTest {
     private static final int[] REGION = { 0, 0 };
     private static final Set<String> MANAGERS = Collections.emptySet();
     private static final int SECTOR_COUNT_BITS = 8;
+    private static final String ENDLESS_IDS_BIOMES = "Biomes16v2";
     // three corners of a region of 32 by 32 chunks, and one chunk inside the region
     private static final int[][] CHUNK_POSITIONS = { { 0, 0 }, { 31, 31 }, { 0, 31 }, { 17, 5 } };
 
     /**
-     * A pass converts every chunk of every region folder, and deletes the folder's {@code .mca} and {@code .mcr} files.
+     * A pass converts every chunk of every region folder, and deletes the folder's {@code .mca} files.
      * A second pass finds no region files. The pass doesn't change a region file outside a folder named region.
      */
     @Test
@@ -74,9 +77,6 @@ class WorldConversionTest {
             originals.add(writeChunks(resolveRegionFile(saveDirectory.resolve(dimensions[i]), regions[i]), i));
         }
 
-        Path mcRegionFile = saveDirectory.resolve("region/r.0.0.mcr");
-        Files.createFile(mcRegionFile);
-
         WorldConversion.PassResult conversion = WorldConversion
             .convert(saveDirectory, MANAGERS, Collections.emptyList());
         WorldConversion.PassResult repeat = WorldConversion.convert(saveDirectory, MANAGERS, Collections.emptyList());
@@ -89,13 +89,13 @@ class WorldConversionTest {
             Path dimension = saveDirectory.resolve(dimensions[i]);
             assertFalse(Files.exists(resolveRegionFile(dimension, regions[i])));
             for (int chunk = 0; chunk < CHUNK_POSITIONS.length; chunk++) {
-                assertSameBlocks(
-                    originals.get(i)
-                        .get(chunk),
-                    readChunk(dimension, regions[i], CHUNK_POSITIONS[chunk]));
+                NBTTagCompound original = originals.get(i)
+                    .get(chunk);
+                NBTTagCompound read = readChunk(dimension, regions[i], CHUNK_POSITIONS[chunk]);
+                assertSameBlocks(original, read);
+                assertSameBiomes(original, read);
             }
         }
-        assertFalse(Files.exists(mcRegionFile));
         assertArrayEquals(otherBytes, Files.readAllBytes(otherFile));
     }
 
@@ -340,6 +340,14 @@ class WorldConversionTest {
         }
     }
 
+    private static void assertSameBiomes(NBTTagCompound original, NBTTagCompound read) {
+        NBTTagCompound level = read.getCompoundTag("Level");
+        assertFalse(level.hasKey(ENDLESS_IDS_BIOMES));
+        assertArrayEquals(
+            readValues(ColumnBiomes.readNbt(original.getCompoundTag("Level")), ColumnBiomes.SIZE),
+            readValues(ColumnBiomes.readNbt(level), ColumnBiomes.SIZE));
+    }
+
     private static NBTTagList readSections(NBTTagCompound chunkTag) {
         return chunkTag.getCompoundTag("Level")
             .getTagList("Sections", Constants.NBT.TAG_COMPOUND);
@@ -366,6 +374,9 @@ class WorldConversionTest {
                 level.setInteger("xPos", position[0]);
                 level.setInteger("zPos", position[1]);
                 level.setTag("Sections", sections);
+                byte[] biomes = new byte[2 * ColumnBiomes.SIZE];
+                biomes[2 * position[0]] = (byte) (seed + 1);
+                level.setByteArray(ENDLESS_IDS_BIOMES, biomes);
                 NBTTagCompound chunkTag = new NBTTagCompound();
                 chunkTag.setTag("Level", level);
                 try (DataOutputStream out = region.getChunkDataOutputStream(position[0], position[1])) {
