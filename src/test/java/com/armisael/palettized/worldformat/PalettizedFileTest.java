@@ -241,9 +241,14 @@ class PalettizedFileTest {
             palettizedFile.compact(true);
             assertTrue(palettizedFile.needsCompaction());
             palettizedFile.compact(false);
-            assertTrue(Files.size(path) <= groupedSize * 11 / 10);
+            long compactedSize = Files.size(path);
+            assertTrue(compactedSize <= groupedSize * 11 / 10);
+            palettizedFile.close();
+            assertEquals(compactedSize, Files.size(path));
         }
         try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
+            // needsCompaction() returns true after a scan of the batches
+            assertFalse(palettizedFile.needsCompaction());
             for (Map.Entry<Integer, byte[]> payload : payloads.entrySet()) {
                 int column = payload.getKey();
                 Map<RecordKey, byte[]> read = readPayloads(palettizedFile, column / AREA_SIDE, column % AREA_SIDE);

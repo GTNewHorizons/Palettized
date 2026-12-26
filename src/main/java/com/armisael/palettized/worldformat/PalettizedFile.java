@@ -808,7 +808,7 @@ public final class PalettizedFile implements Closeable {
         deadBytes += getSize(previous);
     }
 
-    /** Forces the batches written so far to disk. Reads, writes, and compactions don't wait for the disk. */
+    /** Forces the batches written so far to disk. Reads and writes don't wait for the disk. */
     public void flush() throws IOException {
         // a flush on another thread clears `needsFlush` before the batches are on disk. Wait for that flush
         synchronized (flushLock) {
@@ -817,28 +817,24 @@ public final class PalettizedFile implements Closeable {
     }
 
     private void flushBatches() throws IOException {
-        RandomAccessFile flushed;
         FileDescriptor descriptor;
         synchronized (this) {
             if (closed || !needsFlush) {
                 return;
             }
             needsFlush = false;
-            flushed = file;
             descriptor = file.getFD();
         }
         try {
             descriptor.sync();
         } catch (SyncFailedException exception) {
             synchronized (this) {
-                if (!closed && file == flushed) {
+                // the file can close during the sync. close() syncs the file too
+                if (!closed) {
                     needsFlush = true;
                     throw exception;
                 }
             }
-            // the file was closed during the sync. close() and compact() force the bytes to disk, unless compact()
-            // can't replace the file. `needsFlush` is true then, and the reopened file is flushed
-            flushBatches();
         }
     }
 
@@ -860,7 +856,8 @@ public final class PalettizedFile implements Closeable {
      * Batches that other threads append during the copy are copied too. When the file can't be replaced, such as while
      * another program has the file open, this file stays in use.
      *
-     * @param isInUse whether the records written since the last compaction stay out of the groups
+     * @param isInUse whether the file stays in use. The records written since the last compaction then stay out of the
+     *                groups, and {@link #close} writes the index
      */
     public void compact(boolean isInUse) throws IOException {
         Snapshot snapshot;
@@ -872,18 +869,10 @@ public final class PalettizedFile implements Closeable {
         }
         Path compacted = path.resolveSibling(path.getFileName() + ".tmp");
         try {
-            CompactedFile copy = copyLiveRecords(
-                snapshot,
-                compacted,
-                isInUse ? snapshot.newRecordsStart() : Long.MAX_VALUE);
-            synchronized (this) {
-                if (!closed) {
-                    long tailDistance = copy.end() - snapshot.end();
-                    appendTail(snapshot.end(), compacted);
-                    replaceFile(compacted);
-                    useCompactedFile(snapshot, copy, tailDistance);
-                    hasNewRecords |= isInUse;
-                }
+            CompactedFile copy = copyLiveRecords(snapshot, compacted, isInUse);
+            // flush() clears `needsFlush` before the sync ends. Wait for a flush on another thread before the swap
+            synchronized (flushLock) {
+                replaceWithCopy(snapshot, copy, isInUse);
             }
         } finally {
             Files.deleteIfExists(compacted);
@@ -900,7 +889,7 @@ public final class PalettizedFile implements Closeable {
         return new Snapshot(live, managerNames, end, deadBytes, newRecordsStart);
     }
 
-    private CompactedFile copyLiveRecords(Snapshot snapshot, Path compacted, long newRecordsStart) throws IOException {
+    private CompactedFile copyLiveRecords(Snapshot snapshot, Path compacted, boolean isInUse) throws IOException {
         Map<Long, RecordLocation> moved;
         RecordLocation names = null;
         long position = PalettizedFileFormat.HEADER_BYTES;
@@ -915,17 +904,24 @@ public final class PalettizedFile implements Closeable {
                 names = batch.getNames();
                 position += writeBatch(batch, buffered);
             }
-            GroupedCopy copy = new GroupedCopy(source, buffered, position, newRecordsStart);
+            GroupedCopy copy = new GroupedCopy(
+                source,
+                buffered,
+                position,
+                isInUse ? snapshot.newRecordsStart() : Long.MAX_VALUE);
             position = copy.copy(snapshot.live());
             moved = copy.getCopied();
             if (copy.hasDamagedRecord()) {
                 keepDamagedCopy();
             }
             buffered.flush();
-            target.getFD()
-                .sync();
+            // appendTail() adds the index of a closing compaction, and forces the copy to disk
+            if (isInUse) {
+                target.getFD()
+                    .sync();
+            }
         }
-        return new CompactedFile(moved, names, position);
+        return new CompactedFile(compacted, moved, names, position);
     }
 
     private static int writeBatch(BatchWriter batch, OutputStream target) throws IOException {
@@ -934,9 +930,33 @@ public final class PalettizedFile implements Closeable {
         return bytes.length;
     }
 
-    private void appendTail(long tailStart, Path compacted) throws IOException {
+    private synchronized void replaceWithCopy(Snapshot snapshot, CompactedFile copy, boolean isInUse)
+        throws IOException {
+        if (closed) {
+            return;
+        }
+        FileState moved = moveRecords(snapshot, copy);
+        byte[] indexAndTrailer = isInUse ? new byte[0] : createClosingBytes(moved);
+        appendTail(snapshot.end(), indexAndTrailer, copy.path());
+        if (needsFlush) {
+            // a power loss can undo the rename. Force the old file to disk first
+            file.getFD()
+                .sync();
+            needsFlush = false;
+        }
+        replaceFile(copy.path());
+        useCompactedFile(moved, indexAndTrailer.length);
+        hasNewRecords = isInUse || moved.end() > copy.end();
+        newRecordsStart = copy.end();
+    }
+
+    /**
+     * Appends the batches from {@code tailStart} and then {@code indexAndTrailer}, and forces the compacted file to
+     * disk. When both are empty, the compacted file stays as it is.
+     */
+    private void appendTail(long tailStart, byte[] indexAndTrailer, Path compacted) throws IOException {
         final int BUFFER_BYTES = 1 << 16;
-        if (end == tailStart) {
+        if (end == tailStart && indexAndTrailer.length == 0) {
             return;
         }
         try (FileOutputStream target = new FileOutputStream(compacted.toFile(), true)) {
@@ -949,6 +969,7 @@ public final class PalettizedFile implements Closeable {
                 target.write(buffer, 0, length);
                 remaining -= length;
             }
+            target.write(indexAndTrailer);
             target.getFD()
                 .sync();
         }
@@ -959,10 +980,6 @@ public final class PalettizedFile implements Closeable {
         file.close();
         try {
             Files.move(compacted, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException exception) {
-            // a flush of the closed file can fail on another thread. Flush the reopened file
-            needsFlush = true;
-            throw exception;
         } finally {
             reopen();
         }
@@ -978,7 +995,8 @@ public final class PalettizedFile implements Closeable {
         }
     }
 
-    private void useCompactedFile(Snapshot snapshot, CompactedFile copy, long tailDistance) {
+    private FileState moveRecords(Snapshot snapshot, CompactedFile copy) {
+        long tailDistance = copy.end() - snapshot.end();
         SortedMap<Long, RecordLocation> moved = new TreeMap<>();
         for (Map.Entry<Long, RecordLocation> record : index.entrySet()) {
             RecordLocation location = record.getValue();
@@ -990,21 +1008,25 @@ public final class PalettizedFile implements Closeable {
                 moved.put(record.getKey(), movedLocation);
             }
         }
-        index = moved;
-        if (namesLocation != null) {
-            namesLocation = namesLocation.start() >= snapshot.end() ? namesLocation.moveBy(tailDistance) : copy.names();
+        RecordLocation names = namesLocation;
+        if (names != null) {
+            names = names.start() >= snapshot.end() ? names.moveBy(tailDistance) : copy.names();
         }
+        return new FileState(moved, names, end + tailDistance, deadBytes - snapshot.deadBytes());
+    }
+
+    private void useCompactedFile(FileState moved, int closingLength) {
+        index = moved.index();
+        namesLocation = moved.names();
         liveBytes = getSize(namesLocation);
-        for (RecordLocation location : moved.values()) {
+        for (RecordLocation location : index.values()) {
             liveBytes += location.size();
         }
-        boolean hasTail = end > snapshot.end();
-        end += tailDistance;
-        deadBytes -= snapshot.deadBytes();
+        end = moved.end() + closingLength;
+        deadBytes = moved.deadBytes();
         uninstalledBytes = 0;
-        needsFlush = false;
-        hasNewRecords = hasTail;
-        newRecordsStart = copy.end();
+        closingBytes = closingLength;
+        needsIndex = closingLength == 0;
     }
 
     /** Appends the index and a trailer when the file changed, and forces the file to disk. */
@@ -1018,7 +1040,7 @@ public final class PalettizedFile implements Closeable {
                 // a failed write can leave bytes past the end
                 closing.setLength(end);
                 closing.seek(end);
-                closing.write(createClosingBytes());
+                closing.write(createClosingBytes(new FileState(index, namesLocation, end, deadBytes)));
                 closing.getFD()
                     .sync();
             }
@@ -1027,15 +1049,15 @@ public final class PalettizedFile implements Closeable {
         }
     }
 
-    private byte[] createClosingBytes() {
-        BatchWriter batch = new BatchWriter(end);
-        batch.addIndex(PalettizedFileFormat.encodeIndex(index, namesLocation));
+    private static byte[] createClosingBytes(FileState state) {
+        BatchWriter batch = new BatchWriter(state.end());
+        batch.addIndex(PalettizedFileFormat.encodeIndex(state.index(), state.names()));
         byte[] indexBytes = batch.toBytes();
         return ByteBuffer.allocate(indexBytes.length + PalettizedFileFormat.TRAILER_BYTES)
             .put(indexBytes)
             .putInt(PalettizedFileFormat.TRAILER_MARKER)
-            .putInt((int) end)
-            .putLong(deadBytes)
+            .putInt((int) state.end())
+            .putLong(state.deadBytes())
             .array();
     }
 
@@ -1080,7 +1102,13 @@ public final class PalettizedFile implements Closeable {
     private record Snapshot(SortedMap<Long, RecordLocation> live, List<String> managerNames, long end, long deadBytes,
         long newRecordsStart) {}
 
-    /** Where the records of a {@link Snapshot} are in the compacted file. */
+    /** The compacted file at {@code path}, and where the records of a {@link Snapshot} are in it. */
     @Desugar
-    private record CompactedFile(Map<Long, RecordLocation> records, @Nullable RecordLocation names, long end) {}
+    private record CompactedFile(Path path, Map<Long, RecordLocation> records, @Nullable RecordLocation names,
+        long end) {}
+
+    /** Where the records of a file are. The index and the trailer at the end of the file don't count. */
+    @Desugar
+    private record FileState(SortedMap<Long, RecordLocation> index, @Nullable RecordLocation names, long end,
+        long deadBytes) {}
 }
