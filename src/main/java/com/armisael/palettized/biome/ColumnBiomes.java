@@ -140,6 +140,15 @@ public final class ColumnBiomes {
         levelTag.setIntArray(TAG, PalettizedArrayCodec.writeInts(biomes));
     }
 
+    /** Replaces EndlessIDs' and vanilla's biome tags with {@link #TAG}. */
+    public static void convertNbt(NBTTagCompound levelTag) {
+        if (!levelTag.hasKey(TAG, Constants.NBT.TAG_INT_ARRAY)) {
+            writeNbt(readNbt(levelTag), levelTag);
+        }
+        levelTag.removeTag(ENDLESS_IDS_TAG);
+        levelTag.removeTag(VANILLA_TAG);
+    }
+
     public static void writePacket(PalettizedArray<?> biomes, ByteBuffer buffer) {
         PalettizedArrayCodec.writePacket(biomes, buffer);
     }

@@ -1,4 +1,4 @@
 @ParametersAreNonnullByDefault
-package com.armisael.palettized.height;
+package com.armisael.palettized.worldformat;
 
 import javax.annotation.ParametersAreNonnullByDefault;

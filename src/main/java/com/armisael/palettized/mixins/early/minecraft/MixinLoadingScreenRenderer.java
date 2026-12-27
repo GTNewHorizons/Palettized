@@ -36,7 +36,7 @@ public abstract class MixinLoadingScreenRenderer {
                 "palettized.conversion.progress",
                 progress.doneFiles(),
                 progress.regionFiles(),
-                progress.rewrittenChunks(),
+                progress.convertedChunks(),
                 progress.seconds());
             original.call(progress.getPercent());
         } finally {

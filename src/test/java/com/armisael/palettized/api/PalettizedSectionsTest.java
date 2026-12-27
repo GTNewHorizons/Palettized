@@ -11,7 +11,7 @@ import net.minecraft.nbt.NBTTagCompound;
 import org.junit.jupiter.api.Test;
 
 import com.armisael.palettized.section.IPalettizedSection;
-import com.armisael.palettized.section.PalettizedFormat;
+import com.armisael.palettized.section.TerrainFormat;
 import com.armisael.palettized.section.TestSections;
 
 /** Checks that {@link PalettizedSections} reads the block IDs of saved sections, and rejects damaged sections. */
@@ -21,7 +21,7 @@ class PalettizedSectionsTest {
     void damagedIndexReadsAsAir() throws IOException {
         final int PALETTE_BLOCK_ID = 5;
         NBTTagCompound sectionTag = new NBTTagCompound();
-        sectionTag.setIntArray(PalettizedFormat.TAG, TestSections.createDamagedIndexInts(PALETTE_BLOCK_ID));
+        sectionTag.setByteArray(TerrainFormat.TAG, TestSections.createDamagedIndexTerrain(PALETTE_BLOCK_ID));
         int[] blockIds = PalettizedSections.readBlockIds(sectionTag);
         assertEquals(PALETTE_BLOCK_ID, blockIds[0]);
         assertEquals(0, blockIds[1]);
@@ -36,7 +36,7 @@ class PalettizedSectionsTest {
     @Test
     void damagedSectionThrowsIOException() {
         NBTTagCompound sectionTag = new NBTTagCompound();
-        sectionTag.setIntArray(PalettizedFormat.TAG, new int[] { IPalettizedSection.SIZE + 1 });
+        sectionTag.setByteArray(TerrainFormat.TAG, new byte[] { 1 });
         assertThrows(IOException.class, () -> PalettizedSections.readBlockIds(sectionTag));
     }
 }

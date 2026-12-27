@@ -8,7 +8,7 @@ import javax.annotation.Nullable;
 import net.minecraft.nbt.NBTTagCompound;
 
 import com.armisael.palettized.Palettized;
-import com.armisael.palettized.section.PalettizedFormat;
+import com.armisael.palettized.section.TerrainFormat;
 
 /** {@code PalettizedSections} reads the sections of Palettized's saves for other mods. */
 public final class PalettizedSections {
@@ -25,7 +25,7 @@ public final class PalettizedSections {
      */
     @Nullable
     public static int[] readBlockIds(NBTTagCompound sectionTag) throws IOException {
-        return readSection(sectionTag, PalettizedFormat::readBlockIds);
+        return readSection(sectionTag, TerrainFormat::readBlockIds);
     }
 
     /**
@@ -37,13 +37,13 @@ public final class PalettizedSections {
      */
     @Nullable
     public static int[] readMetadata(NBTTagCompound sectionTag) throws IOException {
-        return readSection(sectionTag, PalettizedFormat::readMetadata);
+        return readSection(sectionTag, TerrainFormat::readMetadata);
     }
 
     @Nullable
     private static int[] readSection(NBTTagCompound sectionTag, Function<NBTTagCompound, int[]> reader)
         throws IOException {
-        if (!PalettizedFormat.hasPalette(sectionTag)) {
+        if (!TerrainFormat.hasTerrain(sectionTag)) {
             return null;
         }
         try {

@@ -85,13 +85,16 @@ public enum EndlessIdsFormat {
         this.oneLayerFlag = oneLayerFlag;
     }
 
-    /** Reads the block IDs and the metadata of a section saved in EndlessIDs' format. */
-    public static void readSectionNbt(ExtendedBlockStorage section, NBTTagCompound sectionTag) {
-        int[] blockIds = new int[IPalettizedSection.SIZE];
+    /** Returns the values that {@code states} gives the blocks of a section saved in EndlessIDs' format. */
+    static PalettizedArray<?> readStates(NBTTagCompound sectionTag, IStateCodec states) {
+        int[] values = new int[IPalettizedSection.SIZE];
         int[] metadata = new int[IPalettizedSection.SIZE];
-        BLOCK_IDS.readValues(sectionTag, blockIds);
+        BLOCK_IDS.readValues(sectionTag, values);
         METADATA.readValues(sectionTag, metadata);
-        ((IPalettizedSection) section).palettized$setStates(SectionStates.joinStates(blockIds, metadata));
+        for (int i = 0; i < values.length; i++) {
+            values[i] = states.getValue(values[i], metadata[i], IStateCodec.NO_SAVED_NUMBERS);
+        }
+        return PalettizedArray.copyOf(values, null);
     }
 
     abstract PalettizedArray<?> getArray(IPalettizedSection section);
@@ -149,7 +152,7 @@ public enum EndlessIdsFormat {
     public void copySection(ExtendedBlockStorage from, ExtendedBlockStorage to) {
         IPalettizedSection target = (IPalettizedSection) to;
         PalettizedArray<BlockState> oldStates = target.palettized$getStates();
-        PalettizedFormat.copySection(from, to);
+        PalettizedSectionFormat.copySection(from, to);
         for (int index = 0; index < IPalettizedSection.SIZE; index++) {
             BlockState oldState = oldStates.getObject(index);
             if (!oldState.getDefinition()
