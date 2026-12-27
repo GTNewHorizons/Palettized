@@ -342,8 +342,10 @@ public abstract class MixinExtendedBlockStorage implements PalettizedSection, Su
             palettized$countEveryBlock();
         }
         if (blockRefCount == 0) {
-            palettized$states = palettized$AIR;
-            palettized$statesShared = false;
+            PalettizedArray<BlockState> narrowed = palettized$states.narrow();
+            // the state of an unregistered block ID counts as air
+            boolean isOnlyAir = narrowed.getPaletteSize() == 1 && narrowed.getPaletteObject(0) == StateStorage.AIR;
+            palettized$states = isOnlyAir ? palettized$AIR : narrowed;
         }
     }
 

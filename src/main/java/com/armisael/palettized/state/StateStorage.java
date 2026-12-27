@@ -15,6 +15,7 @@ import com.github.bsideup.jabel.Desugar;
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizon.gtnhlib.api.blockstate.IBlockStateStorage;
+import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 
 /**
  * {@code StateStorage} is Palettized's {@link IBlockStateStorage}. It gives each {@link BlockState} the ID that the
@@ -76,8 +77,8 @@ public final class StateStorage implements IBlockStateStorage {
 
     @Override
     public BlockState getState(World world, int x, int y, int z) {
-        ExtendedBlockStorage section = findSection(world, x, y, z);
-        return section != null ? ((PalettizedSection) section).palettized$getState(x & 15, y & 15, z & 15) : AIR;
+        PalettizedSection section = findSection(world, x, y, z);
+        return section != null ? section.palettized$getState(x & 15, y & 15, z & 15) : AIR;
     }
 
     @Override
@@ -91,15 +92,14 @@ public final class StateStorage implements IBlockStateStorage {
         if (oldState.getBlock() != block) {
             return setBlockWithState(x, y, z, state, () -> world.setBlock(x, y, z, block, metadata, flags));
         }
-        ExtendedBlockStorage section = findSection(world, x, y, z);
+        PalettizedSection section = findSection(world, x, y, z);
         // the state of an unregistered block ID reads as air, so a position without a section gets here too
         if (section == null) {
             return false;
         }
 
         // a metadata change keeps the saved values, so set them first. Neighbors then read the whole new state
-        ((PalettizedSection) section)
-            .palettized$setState(x & 15, y & 15, z & 15, state.withMetadata(oldState.getMetadata()));
+        section.palettized$setState(x & 15, y & 15, z & 15, state.withMetadata(oldState.getMetadata()));
         Chunk chunk = world.getChunkFromBlockCoords(x, z);
         chunk.setChunkModified();
         if (oldState.getMetadata() != metadata) {
@@ -109,18 +109,17 @@ public final class StateStorage implements IBlockStateStorage {
         return true;
     }
 
+    @Override
+    public PalettizedArray<BlockState> getSectionStates(ExtendedBlockStorage section) {
+        return ((PalettizedSection) section).palettized$getStates();
+    }
+
     @Nullable
-    private static ExtendedBlockStorage findSection(World world, int x, int y, int z) {
-        // the limits of World.getBlock()
+    private static PalettizedSection findSection(World world, int x, int y, int z) {
+        // the x and z limits of World.getBlock()
         final int MAX_COORDINATE = 30_000_000;
-        final int WORLD_HEIGHT = 256;
-        boolean isInWorld = x >= -MAX_COORDINATE && x < MAX_COORDINATE
-            && z >= -MAX_COORDINATE
-            && z < MAX_COORDINATE
-            && y >= 0
-            && y < WORLD_HEIGHT;
-        return isInWorld ? world.getChunkFromBlockCoords(x, z)
-            .getBlockStorageArray()[y >> 4] : null;
+        boolean isInWorld = x >= -MAX_COORDINATE && x < MAX_COORDINATE && z >= -MAX_COORDINATE && z < MAX_COORDINATE;
+        return isInWorld ? PalettizedSection.findSection(world.getChunkFromBlockCoords(x, z), y) : null;
     }
 
     /**
