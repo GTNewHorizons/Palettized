@@ -109,6 +109,7 @@ public final class PalettizedFile implements Closeable {
      */
     public static PalettizedFile open(Path path, boolean hasSections, Set<String> installedManagers)
         throws IOException {
+        recoverCompactedFile(path, hasSections, installedManagers);
         PalettizedFile palettizedFile = new PalettizedFile(path, hasSections, installedManagers);
         boolean isLoaded = false;
         try {
@@ -120,6 +121,65 @@ public final class PalettizedFile implements Closeable {
             }
         }
         return palettizedFile;
+    }
+
+    /**
+     * Replaces the file with its compacted copy when a power loss undid the rename in {@link #replaceFile}. The file
+     * can then lack the last saves, because a closing compaction forces only the copy to disk.
+     */
+    private static void recoverCompactedFile(Path path, boolean hasSections, Set<String> installedManagers)
+        throws IOException {
+        Path compacted = getCompactedPath(path);
+        if (!Files.exists(compacted) || !Files.exists(path)) {
+            return;
+        }
+        boolean isUsable;
+        try {
+            isUsable = isNewerAndWhole(compacted, path, hasSections, installedManagers);
+        } catch (IOException exception) {
+            Palettized.LOG.warn("file.compacted.unreadable file={}", path, exception);
+            return;
+        }
+        if (isUsable) {
+            Files.move(compacted, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            Palettized.LOG.info("file.compacted.recovered file={}", path);
+        }
+    }
+
+    private static Path getCompactedPath(Path path) {
+        return path.resolveSibling(path.getFileName() + ".tmp");
+    }
+
+    private static boolean isNewerAndWhole(Path compacted, Path path, boolean hasSections,
+        Set<String> installedManagers) throws IOException {
+        // when a copy can't replace the file, the file stays in use, and close() writes into the file after the copy
+        boolean isOlder = Files.getLastModifiedTime(compacted)
+            .compareTo(Files.getLastModifiedTime(path)) < 0;
+        if (isOlder) {
+            return false;
+        }
+        PalettizedFile copy = new PalettizedFile(compacted, hasSections, installedManagers);
+        try (RandomAccessFile opened = copy.file) {
+            return copy.isWhole();
+        }
+    }
+
+    private boolean isWhole() throws IOException {
+        end = file.length();
+        if (!loadIndex()) {
+            return false;
+        }
+        // a power loss during the sync can leave the end of the file on disk without the bytes before the end
+        long trailerStart = end - PalettizedFileFormat.TRAILER_BYTES;
+        long position = PalettizedFileFormat.HEADER_BYTES;
+        while (position < trailerStart) {
+            Batch batch = readBatch(position);
+            if (batch == null) {
+                return false;
+            }
+            position = batch.end();
+        }
+        return position == trailerStart;
     }
 
     private void load() throws IOException {
@@ -867,7 +927,7 @@ public final class PalettizedFile implements Closeable {
             }
             snapshot = takeSnapshot();
         }
-        Path compacted = path.resolveSibling(path.getFileName() + ".tmp");
+        Path compacted = getCompactedPath(path);
         try {
             CompactedFile copy = copyLiveRecords(snapshot, compacted, isInUse);
             // flush() clears `needsFlush` before the sync ends. Wait for a flush on another thread before the swap
@@ -938,13 +998,15 @@ public final class PalettizedFile implements Closeable {
         FileState moved = moveRecords(snapshot, copy);
         byte[] indexAndTrailer = isInUse ? new byte[0] : createClosingBytes(moved);
         appendTail(snapshot.end(), indexAndTrailer, copy.path());
-        if (needsFlush) {
-            // a power loss can undo the rename. Force the old file to disk first
+        if (needsFlush && isInUse) {
+            // a power loss can undo the rename, and open() recovers only a copy with an index. Force the old file to
+            // disk first
             file.getFD()
                 .sync();
             needsFlush = false;
         }
         replaceFile(copy.path());
+        needsFlush = false;
         useCompactedFile(moved, indexAndTrailer.length);
         hasNewRecords = isInUse || moved.end() > copy.end();
         newRecordsStart = copy.end();

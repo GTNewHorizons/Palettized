@@ -7,8 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -55,7 +57,7 @@ class PalettizedFolderTest {
         palettizedFolder = new PalettizedFolder(folderPath, Collections.emptySet());
     }
 
-    /** A read of a chunk that isn't saved doesn't create a file. */
+    /** A read of a chunk that isn't saved doesn't create a file. A close finishes the zone files first. */
     @Test
     void chunksReadBackAfterAClose() throws IOException {
         assertTrue(
@@ -65,8 +67,18 @@ class PalettizedFolderTest {
         for (int i = 0; i < CHUNKS.length; i++) {
             assertFalse(palettizedFolder.hasChunk(CHUNKS[i][0], CHUNKS[i][1]));
             save(CHUNKS[i], new byte[] { (byte) i });
+            palettizedFolder.writeSection(
+                CHUNKS[i][0],
+                0,
+                CHUNKS[i][1],
+                Collections.singletonMap(RecordKey.createTerrain(0), new byte[] { (byte) i }));
         }
         palettizedFolder.close();
+        List<FileTime> zoneTimes = listModifiedTimes("z.");
+        List<FileTime> regionTimes = listModifiedTimes("r.");
+        assertTrue(
+            Collections.max(zoneTimes)
+                .compareTo(Collections.min(regionTimes)) <= 0);
         for (int i = 0; i < CHUNKS.length; i++) {
             assertTrue(palettizedFolder.hasChunk(CHUNKS[i][0], CHUNKS[i][1]));
             assertArrayEquals(new byte[] { (byte) i }, read(CHUNKS[i]));
@@ -368,6 +380,16 @@ class PalettizedFolderTest {
         assertEquals(1, numbers.size());
         return numbers.iterator()
             .next();
+    }
+
+    private List<FileTime> listModifiedTimes(String prefix) throws IOException {
+        List<FileTime> times = new ArrayList<>();
+        try (DirectoryStream<Path> paths = Files.newDirectoryStream(folderPath, prefix + "*")) {
+            for (Path path : paths) {
+                times.add(Files.getLastModifiedTime(path));
+            }
+        }
+        return times;
     }
 
     private void save(int[] chunk, byte[] payload) throws IOException {

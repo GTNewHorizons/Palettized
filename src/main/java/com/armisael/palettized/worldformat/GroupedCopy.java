@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -11,6 +12,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
+
+import javax.annotation.Nullable;
 
 /**
  * Copies the live records of a file into a new file, and packs the records of each area of neighboring columns into
@@ -24,6 +27,8 @@ final class GroupedCopy {
     private static final int MAX_SMALL_GROUP_BYTES = MAX_GROUP_BYTES / 2;
 
     private final RandomAccessFile source;
+    @Nullable
+    private final byte[] loadedSource;
     private final OutputStream target;
     private final long newRecordsStart;
     private final Map<Long, RecordLocation> copied = new HashMap<>();
@@ -36,8 +41,14 @@ final class GroupedCopy {
      * @param newRecordsStart the records from this position of the source are copied without a group, because recently
      *                        written records are likely to change again
      */
-    GroupedCopy(RandomAccessFile source, OutputStream target, long start, long newRecordsStart) {
+    GroupedCopy(RandomAccessFile source, OutputStream target, long start, long newRecordsStart) throws IOException {
+        final int MAX_LOADED_BYTES = 1 << 24;
         this.source = source;
+        this.loadedSource = source.length() <= MAX_LOADED_BYTES ? new byte[(int) source.length()] : null;
+        if (loadedSource != null) {
+            source.seek(0);
+            source.readFully(loadedSource);
+        }
         this.target = target;
         this.batch = new BatchWriter(start);
         this.newRecordsStart = newRecordsStart;
@@ -196,6 +207,9 @@ final class GroupedCopy {
     }
 
     private byte[] readRecord(long start, int size) throws IOException {
+        if (loadedSource != null) {
+            return Arrays.copyOfRange(loadedSource, (int) start, (int) start + size);
+        }
         byte[] record = new byte[size];
         source.seek(start);
         source.readFully(record);

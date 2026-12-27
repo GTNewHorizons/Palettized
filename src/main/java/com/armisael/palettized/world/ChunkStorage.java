@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import javax.annotation.Nullable;
 
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.ChunkCoordIntPair;
 import net.minecraft.world.ChunkPosition;
 import net.minecraft.world.chunk.storage.AnvilChunkLoader;
@@ -357,6 +358,11 @@ public final class ChunkStorage {
 
     private void finishSave() {
         MAINTENANCE.execute(() -> {
+            MinecraftServer server = MinecraftServer.getServer();
+            // close() follows, and forces the files to disk
+            if (server != null && !server.isServerRunning()) {
+                return;
+            }
             retryFailedSaves();
             palettizedFolder.finishSave();
         });

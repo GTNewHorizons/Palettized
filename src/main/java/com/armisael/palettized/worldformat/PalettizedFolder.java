@@ -411,7 +411,21 @@ public final class PalettizedFolder {
     public void close() {
         // a new world can have the folder of a deleted world
         missingFiles.clear();
-        copyOpenFiles().parallelStream()
+        // a chunk with a column but without its sections reads as air. Force the sections to disk first
+        closeFiles(position -> !position.isRegion());
+        closeFiles(FilePosition::isRegion);
+    }
+
+    private void closeFiles(Predicate<FilePosition> selected) {
+        List<OpenFile> open = new ArrayList<>();
+        synchronized (this) {
+            for (Map.Entry<FilePosition, OpenFile> file : files.entrySet()) {
+                if (selected.test(file.getKey())) {
+                    open.add(file.getValue());
+                }
+            }
+        }
+        open.parallelStream()
             .forEach(this::compactAndClose);
     }
 

@@ -11,6 +11,7 @@ import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -60,7 +61,7 @@ class PalettizedFileTest {
         Model model = new Model(hasSections);
         PalettizedFile palettizedFile = PalettizedFile.open(path, hasSections, INSTALLED);
         for (int step = 0; step < STEPS; step++) {
-            switch (random.nextInt(10)) {
+            switch (random.nextInt(11)) {
                 case 0 -> {
                     palettizedFile.close();
                     palettizedFile = PalettizedFile.open(path, hasSections, INSTALLED);
@@ -76,12 +77,47 @@ class PalettizedFileTest {
                     assertFalse(palettizedFile.needsCompaction());
                 }
                 case 3 -> palettizedFile.compact(true);
+                case 4 -> {
+                    palettizedFile.compact(false);
+                    byte[] withoutLastSave = Files.readAllBytes(path);
+                    model.save(palettizedFile, random);
+                    byte[] withLastSave = Files.readAllBytes(path);
+                    palettizedFile.compact(false);
+                    byte[] copy = Files.readAllBytes(path);
+                    palettizedFile.close();
+                    CopyState[] states = CopyState.values();
+                    leaveCopy(states[random.nextInt(states.length)], withoutLastSave, withLastSave, copy);
+                    palettizedFile = PalettizedFile.open(path, hasSections, INSTALLED);
+                    Files.deleteIfExists(getCopyPath());
+                }
                 default -> model.save(palettizedFile, random);
             }
             model.check(palettizedFile);
         }
         palettizedFile.close();
         assertFalse(Files.exists(path.resolveSibling(path.getFileName() + ".damaged")));
+    }
+
+    private void leaveCopy(CopyState state, byte[] withoutLastSave, byte[] withLastSave, byte[] copy)
+        throws IOException {
+        final int AGE_MILLIS = 1000;
+        Files.write(path, state == CopyState.WHOLE ? withoutLastSave : withLastSave);
+        if (state == CopyState.DAMAGED) {
+            copy[PalettizedFileFormat.HEADER_BYTES + PalettizedFileFormat.BATCH_HEADER_BYTES] ^= 0x55;
+        }
+        if (state == CopyState.UNREADABLE) {
+            Files.createDirectory(getCopyPath());
+        } else {
+            Files.write(getCopyPath(), state == CopyState.OLDER ? withoutLastSave : copy);
+        }
+        long fileMillis = Files.getLastModifiedTime(path)
+            .toMillis();
+        long copyMillis = fileMillis + (state == CopyState.OLDER ? -AGE_MILLIS : AGE_MILLIS);
+        Files.setLastModifiedTime(getCopyPath(), FileTime.fromMillis(copyMillis));
+    }
+
+    private Path getCopyPath() {
+        return path.resolveSibling(path.getFileName() + ".tmp");
     }
 
     /**
@@ -208,9 +244,9 @@ class PalettizedFileTest {
         }
     }
 
-    /** The largest payloads don't fit in one group together. */
+    /** The largest payloads don't fit in one group together, and their file isn't read whole. */
     @ParameterizedTest
-    @ValueSource(ints = { 1_000, 100_000, 300_000 })
+    @ValueSource(ints = { 1_000, 100_000, 1_100_000 })
     void compactionStoresSimilarColumnsTogether(int payloadBytes) throws IOException {
         final int AREA_SIDE = 4;
         final int CHANGED_BYTES = 10;
@@ -480,6 +516,13 @@ class PalettizedFileTest {
             payloads.put(record.key(), record.decompress());
         }
         return payloads;
+    }
+
+    private enum CopyState {
+        WHOLE,
+        DAMAGED,
+        OLDER,
+        UNREADABLE
     }
 
     /** The payloads that each column of a Palettized file should have. */
