@@ -6,6 +6,7 @@ import net.minecraft.block.Block;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
+import com.armisael.palettized.api.ISectionProvider;
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 
@@ -21,8 +22,11 @@ public interface PalettizedSection {
     /** Returns the section at the block height {@code y}, or null when the chunk doesn't have the section. */
     @Nullable
     static PalettizedSection findSection(Chunk chunk, int y) {
-        ExtendedBlockStorage[] sections = chunk.getBlockStorageArray();
         int sectionY = y >> 4;
+        if (chunk instanceof ISectionProvider provider) {
+            return (PalettizedSection) provider.palettized$getSection(sectionY);
+        }
+        ExtendedBlockStorage[] sections = chunk.getBlockStorageArray();
         return sectionY >= 0 && sectionY < sections.length ? (PalettizedSection) sections[sectionY] : null;
     }
 
