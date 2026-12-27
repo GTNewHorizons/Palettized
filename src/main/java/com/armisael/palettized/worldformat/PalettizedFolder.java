@@ -43,7 +43,7 @@ import com.github.bsideup.jabel.Desugar;
  */
 public final class PalettizedFolder {
 
-    private static final int MAX_IDLE_SAVES = 8;
+    private static final int MAX_IDLE_SAVES = 2;
     private static final int IN_FILE_MASK = PalettizedFileFormat.COLUMNS_PER_SIDE - 1;
 
     private final Path folder;
