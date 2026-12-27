@@ -14,20 +14,20 @@ import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArrayCodec;
 
 /**
  * Moves the states of a section into Palettized's saves and packets, and back. A save has the states in the section's
- * terrain ({@link TerrainFormat}), and a packet has them through {@link PalettizedArrayCodec} with {@link StateCodec}
+ * terrain ({@link TerrainFormat}), and a packet has them through {@link PalettizedArrayCodec} with {@link IStateCodec}
  * as the value codec.
  */
 public final class PalettizedSectionFormat {
 
     // a palette value takes a 4-byte block ID VarInt, a 3-byte metadata VarInt, and a 5-byte VarInt of the saved values
     public static final int MAX_SECTION_PACKET_BYTES = PalettizedArrayCodec
-        .countMaxPacketBytes(PalettizedSection.SIZE, 4 + 3 + 5);
+        .countMaxPacketBytes(IPalettizedSection.SIZE, 4 + 3 + 5);
 
     private PalettizedSectionFormat() {}
 
     /** Puts the section's terrain into the section tag, without a copy of the section's arrays. */
     public static void writeNbt(ExtendedBlockStorage section, NBTTagCompound sectionTag) {
-        Terrain<BlockState> terrain = ((PalettizedSection) section).palettized$takeSnapshot();
+        Terrain<BlockState> terrain = ((IPalettizedSection) section).palettized$takeSnapshot();
         sectionTag.setTag(TerrainFormat.TAG, new TerrainTag(terrain));
     }
 
@@ -36,7 +36,7 @@ public final class PalettizedSectionFormat {
         try {
             Terrain<BlockState> terrain = TerrainFormat
                 .decode(TerrainFormat.readSectionTag(sectionTag), RuntimeStates.INSTANCE, StateStorage::getStateById);
-            ((PalettizedSection) section).palettized$setStates(terrain.states());
+            ((IPalettizedSection) section).palettized$setStates(terrain.states());
             SectionLight.setTerrainLight(chunk, section, terrain);
         } catch (IllegalArgumentException exception) {
             Palettized.LOG.error(
@@ -49,9 +49,9 @@ public final class PalettizedSectionFormat {
     }
 
     public static void copySection(ExtendedBlockStorage from, ExtendedBlockStorage to) {
-        PalettizedArray<BlockState> states = ((PalettizedSection) from).palettized$getStates()
+        PalettizedArray<BlockState> states = ((IPalettizedSection) from).palettized$getStates()
             .copy();
-        ((PalettizedSection) to).palettized$setStates(states);
+        ((IPalettizedSection) to).palettized$setStates(states);
     }
 
     public static void writeChunkPacket(Chunk chunk, int sectionMask, ByteBuffer buffer) {
@@ -74,12 +74,12 @@ public final class PalettizedSectionFormat {
 
     public static void writeSectionPacket(ExtendedBlockStorage section, ByteBuffer buffer) {
         PalettizedArrayCodec
-            .writePacket(((PalettizedSection) section).palettized$getStates(), PacketStates.INSTANCE, buffer);
+            .writePacket(((IPalettizedSection) section).palettized$getStates(), PacketStates.INSTANCE, buffer);
     }
 
     public static void readSectionPacket(ExtendedBlockStorage section, ByteBuffer buffer) {
         PalettizedArray<BlockState> states = PalettizedArrayCodec
-            .readPacket(buffer, PalettizedSection.SIZE, PacketStates.INSTANCE, StateStorage::getStateById);
-        ((PalettizedSection) section).palettized$setStates(states);
+            .readPacket(buffer, IPalettizedSection.SIZE, PacketStates.INSTANCE, StateStorage::getStateById);
+        ((IPalettizedSection) section).palettized$setStates(states);
     }
 }

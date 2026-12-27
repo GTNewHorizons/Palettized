@@ -24,7 +24,7 @@ public final class TestSections {
     public static int[] generateValues(long seed, int distinctValues, int maxValue) {
         Random random = new Random(seed + Objects.hash(distinctValues, maxValue));
         int[] pool = TestArrays.pickDistinct(random, distinctValues, maxValue);
-        int[] values = new int[PalettizedSection.SIZE];
+        int[] values = new int[IPalettizedSection.SIZE];
         for (int i = 0; i < values.length; i++) {
             values[i] = pool[random.nextInt(pool.length)];
         }
@@ -43,16 +43,16 @@ public final class TestSections {
     }
 
     /** Returns the state value that {@code states} gives each pair of block ID and metadata. */
-    public static int[] encodeStates(StateCodec states, int[] blockIds, int[] metadata) {
+    public static int[] encodeStates(IStateCodec states, int[] blockIds, int[] metadata) {
         int[] values = new int[blockIds.length];
         for (int i = 0; i < values.length; i++) {
-            values[i] = states.getValue(blockIds[i], metadata[i], StateCodec.NO_SAVED_NUMBERS);
+            values[i] = states.getValue(blockIds[i], metadata[i], IStateCodec.NO_SAVED_NUMBERS);
         }
         return values;
     }
 
-    public static int[] decodeBlockIds(StateCodec states, PalettizedArray<?> array) {
-        int[] values = new int[PalettizedSection.SIZE];
+    public static int[] decodeBlockIds(IStateCodec states, PalettizedArray<?> array) {
+        int[] values = new int[IPalettizedSection.SIZE];
         array.copyValues(values);
         for (int i = 0; i < values.length; i++) {
             values[i] = states.getBlockId(values[i]);
@@ -60,8 +60,8 @@ public final class TestSections {
         return values;
     }
 
-    public static int[] decodeMetadata(StateCodec states, PalettizedArray<?> array) {
-        int[] values = new int[PalettizedSection.SIZE];
+    public static int[] decodeMetadata(IStateCodec states, PalettizedArray<?> array) {
+        int[] values = new int[IPalettizedSection.SIZE];
         array.copyValues(values);
         for (int i = 0; i < values.length; i++) {
             values[i] = states.getMetadata(values[i]);
@@ -75,7 +75,7 @@ public final class TestSections {
      */
     public static byte[] createDamagedIndexTerrain(int paletteBlockId) {
         final int BITS = 2;
-        final int WORD_BYTES = PalettizedSection.SIZE * BITS / Byte.SIZE;
+        final int WORD_BYTES = IPalettizedSection.SIZE * BITS / Byte.SIZE;
         // the size 4096 as a VarInt, the bits, the palette length, and the block ID and metadata of the entry
         byte[] header = { (byte) 0x80, 0x20, BITS, 1, (byte) paletteBlockId, 0 };
         // two bytes of uniform light follow the words
@@ -86,7 +86,7 @@ public final class TestSections {
 
     /** Returns a section tag in EndlessIDs' format. The tag also has a light array that the rewrites don't change. */
     public static NBTTagCompound createEndlessIdsSection(int y, int[] blockIds, int[] metadata) {
-        final int LIGHT_BYTES = PalettizedSection.SIZE / 2;
+        final int LIGHT_BYTES = IPalettizedSection.SIZE / 2;
         NBTTagCompound sectionTag = new NBTTagCompound();
         sectionTag.setByte("Y", (byte) y);
         sectionTag.setByteArray("BlockLight", new byte[LIGHT_BYTES]);
@@ -96,7 +96,7 @@ public final class TestSections {
     }
 
     public static int[] readEndlessIdsValues(EndlessIdsFormat format, NBTTagCompound sectionTag) {
-        int[] values = new int[PalettizedSection.SIZE];
+        int[] values = new int[IPalettizedSection.SIZE];
         format.readNbt(sectionTag)
             .copyValues(values);
         return values;

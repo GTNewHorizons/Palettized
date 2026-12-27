@@ -80,9 +80,9 @@ class TerrainFormatTest {
     /** A section of 4,096 states with 8 saved values each takes more bytes than a section's part of a chunk packet. */
     @Test
     void terrainLargerThanAPacketReadsBack() {
-        int[] values = new int[PalettizedSection.SIZE];
+        int[] values = new int[IPalettizedSection.SIZE];
         Arrays.setAll(values, i -> i);
-        StateCodec states = new SavedValueStates();
+        IStateCodec states = new SavedValueStates();
         byte[] light = SectionLight.getFilledBytes(0);
 
         byte[] bytes = TerrainFormat.encode(new Terrain<>(PalettizedArray.copyOf(values, null), light, light), states);
@@ -93,7 +93,7 @@ class TerrainFormatTest {
     }
 
     /** A state for each block ID, with saved values that take 5 bytes each. The value of a state is its block ID. */
-    private static final class SavedValueStates implements StateCodec {
+    private static final class SavedValueStates implements IStateCodec {
 
         private static final int SAVED_VALUES = 8;
 
@@ -154,8 +154,8 @@ class TerrainFormatTest {
     @Test
     void onlyLitAirIsEmpty() {
         LocalStates states = new LocalStates();
-        PalettizedArray<?> air = new PalettizedArray<>(PalettizedSection.SIZE, states.getValue(0, 0), null);
-        PalettizedArray<?> stone = new PalettizedArray<>(PalettizedSection.SIZE, states.getValue(1, 0), null);
+        PalettizedArray<?> air = new PalettizedArray<>(IPalettizedSection.SIZE, states.getValue(0, 0), null);
+        PalettizedArray<?> stone = new PalettizedArray<>(IPalettizedSection.SIZE, states.getValue(1, 0), null);
         byte[] dark = SectionLight.getFilledBytes(0);
         byte[] full = SectionLight.getFilledBytes(SectionLight.FULL_SKY);
 

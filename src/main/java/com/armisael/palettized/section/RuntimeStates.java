@@ -12,7 +12,7 @@ import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
  * Maps the state IDs of {@link StateStorage}. In a loaded section, the values of the section's {@link PalettizedArray}
  * are these IDs.
  */
-enum RuntimeStates implements StateCodec {
+enum RuntimeStates implements IStateCodec {
 
     INSTANCE;
 

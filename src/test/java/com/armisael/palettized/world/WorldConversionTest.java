@@ -39,7 +39,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import com.armisael.palettized.api.ChunkConverter;
+import com.armisael.palettized.api.IChunkConverter;
 import com.armisael.palettized.api.PalettizedSections;
 import com.armisael.palettized.biome.ColumnBiomes;
 import com.armisael.palettized.section.EndlessIdsFormat;
@@ -222,7 +222,7 @@ class WorldConversionTest {
         final int ADDED_Y = 9;
         final int CHUNKS_PER_SIDE = 32;
         List<NBTTagCompound> originals = writeChunks(resolveRegionFile(saveDirectory, NEGATIVE_REGION), 0);
-        ChunkConverter converter = createConverter((chunkX, chunkZ, chunkTag) -> {
+        IChunkConverter converter = createConverter((chunkX, chunkZ, chunkTag) -> {
             NBTTagList sections = readSections(chunkTag);
             for (int i = 0; i < sections.tagCount(); i++) {
                 NBTTagCompound section = sections.getCompoundTagAt(i);
@@ -234,7 +234,7 @@ class WorldConversionTest {
             sections.appendTag(added);
         });
 
-        List<ChunkConverter> converters = Collections.singletonList(converter);
+        List<IChunkConverter> converters = Collections.singletonList(converter);
         if (isPalettized) {
             WorldConversion.convert(saveDirectory, MANAGERS, Collections.emptyList());
         }
@@ -265,7 +265,7 @@ class WorldConversionTest {
         }
     }
 
-    static Stream<ChunkConverter> failingConverters() {
+    static Stream<IChunkConverter> failingConverters() {
         final int OUTSIDE_THE_WORLD = 16;
         return Stream.of(
             createConverter((chunkX, chunkZ, chunkTag) -> { throw new IOException("checked"); }),
@@ -277,8 +277,8 @@ class WorldConversionTest {
             }));
     }
 
-    private static ChunkConverter createConverter(ChunkChange change) {
-        return new ChunkConverter() {
+    private static IChunkConverter createConverter(ChunkChange change) {
+        return new IChunkConverter() {
 
             @Override
             public String getName() {
@@ -295,7 +295,7 @@ class WorldConversionTest {
     /** When a converter fails or adds an invalid section, the file counts as failed and stays. */
     @ParameterizedTest
     @MethodSource("failingConverters")
-    void failedConverterKeepsTheRegionFile(ChunkConverter converter, @TempDir Path saveDirectory) throws IOException {
+    void failedConverterKeepsTheRegionFile(IChunkConverter converter, @TempDir Path saveDirectory) throws IOException {
         Path regionFile = resolveRegionFile(saveDirectory, REGION);
         writeChunks(regionFile, 0);
 

@@ -44,7 +44,7 @@ import net.minecraftforge.common.util.Constants;
 import org.apache.logging.log4j.Level;
 
 import com.armisael.palettized.Palettized;
-import com.armisael.palettized.api.ChunkConverter;
+import com.armisael.palettized.api.IChunkConverter;
 import com.armisael.palettized.biome.ColumnBiomes;
 import com.armisael.palettized.section.TerrainFormat;
 import com.armisael.palettized.worldformat.PalettizedFile;
@@ -78,7 +78,7 @@ public final class WorldConversion {
      * @param managers   the names of the installed ChunkAPI managers
      * @param converters the converters of each chunk, in the order that they run
      */
-    public static PassResult convert(Path saveDirectory, Set<String> managers, List<ChunkConverter> converters) {
+    public static PassResult convert(Path saveDirectory, Set<String> managers, List<IChunkConverter> converters) {
         return runPass(
             saveDirectory,
             WorldConversion::isAnvilRegion,
@@ -86,7 +86,7 @@ public final class WorldConversion {
     }
 
     /** Runs the converters on a world that is in Palettized's format already. */
-    public static PassResult convertSavedChunks(Path saveDirectory, List<ChunkConverter> converters) {
+    public static PassResult convertSavedChunks(Path saveDirectory, List<IChunkConverter> converters) {
         return runPass(
             saveDirectory,
             WorldConversion::isPalettizedRegion,
@@ -232,7 +232,7 @@ public final class WorldConversion {
         }
     }
 
-    private static void convertRegionFile(Path regionFile, Set<String> managers, List<ChunkConverter> converters,
+    private static void convertRegionFile(Path regionFile, Set<String> managers, List<IChunkConverter> converters,
         Tally tally) throws IOException {
         new RegionConversion(regionFile, managers, converters, tally).run();
         // a failed file never counts as converted, so the old files of the folder stay
@@ -242,7 +242,7 @@ public final class WorldConversion {
         }
     }
 
-    private static void convertSavedRegion(Path regionFile, List<ChunkConverter> converters, Tally tally)
+    private static void convertSavedRegion(Path regionFile, List<IChunkConverter> converters, Tally tally)
         throws IOException {
         FilePosition region = FilePosition.parse(
             regionFile.getFileName()
@@ -332,13 +332,13 @@ public final class WorldConversion {
         private final Target columns;
         private final Target sections;
         private final Set<String> managers;
-        private final List<ChunkConverter> converters;
+        private final List<IChunkConverter> converters;
         private final Tally tally;
         private final int[] locations = new int[CHUNKS];
         // the number of records of each chunk in the two files
         private final int[] records = new int[CHUNKS];
 
-        RegionConversion(Path regionFile, Set<String> managers, List<ChunkConverter> converters, Tally tally) {
+        RegionConversion(Path regionFile, Set<String> managers, List<IChunkConverter> converters, Tally tally) {
             this.regionFile = regionFile;
             Matcher name = REGION_FILE_NAME.matcher(
                 regionFile.getFileName()
@@ -448,9 +448,9 @@ public final class WorldConversion {
             return ChunkRecords.split(chunkTag, managers);
         }
 
-        static void runConverters(List<ChunkConverter> converters, int chunkX, int chunkZ, NBTTagCompound chunkTag)
+        static void runConverters(List<IChunkConverter> converters, int chunkX, int chunkZ, NBTTagCompound chunkTag)
             throws IOException {
-            for (ChunkConverter converter : converters) {
+            for (IChunkConverter converter : converters) {
                 converter.convertChunk(chunkX, chunkZ, chunkTag);
             }
             fillMissingTerrain(chunkTag);

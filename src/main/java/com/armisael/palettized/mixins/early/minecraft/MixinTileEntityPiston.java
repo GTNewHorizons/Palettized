@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import com.armisael.palettized.state.PalettizedPiston;
+import com.armisael.palettized.state.IPalettizedPiston;
 import com.armisael.palettized.state.PistonMoves;
 import com.armisael.palettized.state.StateStorage;
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
@@ -23,7 +23,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 
 /** Stores the saved values of a moving block, and places the block with the values. */
 @Mixin(TileEntityPiston.class)
-public abstract class MixinTileEntityPiston implements PalettizedPiston {
+public abstract class MixinTileEntityPiston implements IPalettizedPiston {
 
     @Shadow
     private Block storedBlock;

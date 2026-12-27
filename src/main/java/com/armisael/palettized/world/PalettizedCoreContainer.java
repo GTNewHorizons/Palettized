@@ -13,7 +13,7 @@ import net.minecraft.world.storage.WorldInfo;
 
 import com.armisael.palettized.Palettized;
 import com.armisael.palettized.Tags;
-import com.armisael.palettized.api.ChunkConverter;
+import com.armisael.palettized.api.IChunkConverter;
 import com.armisael.palettized.api.PalettizedChunks;
 import com.armisael.palettized.state.SavedValueNumbers;
 import com.armisael.palettized.state.StateStorage;
@@ -29,8 +29,8 @@ import cpw.mods.fml.common.WorldAccessContainer;
 /**
  * Signs level.dat after the world's conversion pass, and stores the table of {@link SavedValueNumbers} there. When a
  * world loads without the signature, {@link WorldConversion} converts the world to Palettized files before a chunk
- * loads. level.dat also lists the {@link ChunkConverter}s that ran on the world. A new converter runs on every chunk of
- * a world with the signature.
+ * loads. level.dat also lists the {@link IChunkConverter}s that ran on the world. A new converter runs on every chunk
+ * of a world with the signature.
  */
 public class PalettizedCoreContainer extends DummyModContainer implements WorldAccessContainer {
 
@@ -66,7 +66,7 @@ public class PalettizedCoreContainer extends DummyModContainer implements WorldA
             .toPath();
         int failedFiles = 0;
         NBTTagCompound finished = tag.getCompoundTag(CONVERTERS_TAG);
-        List<ChunkConverter> newConverters = PalettizedChunks.getConverters()
+        List<IChunkConverter> newConverters = PalettizedChunks.getConverters()
             .stream()
             .filter(converter -> !finished.hasKey(converter.getName()))
             .collect(Collectors.toList());
@@ -95,7 +95,7 @@ public class PalettizedCoreContainer extends DummyModContainer implements WorldA
         tag.setTag(SAVED_VALUES_TAG, SavedValueNumbers.writeTable());
         // a removed mod isn't listed, so its converter runs again if the mod is added back
         NBTTagCompound finished = new NBTTagCompound();
-        for (ChunkConverter converter : PalettizedChunks.getConverters()) {
+        for (IChunkConverter converter : PalettizedChunks.getConverters()) {
             finished.setBoolean(converter.getName(), true);
         }
         tag.setTag(CONVERTERS_TAG, finished);

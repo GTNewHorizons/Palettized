@@ -56,7 +56,7 @@ class EndlessIdsFormatTest {
 
         PalettizedArray<?> read = form.writeAndRead(format, PalettizedArray.copyOf(values, null));
 
-        assertArrayEquals(values, readValues(read, PalettizedSection.SIZE));
+        assertArrayEquals(values, readValues(read, IPalettizedSection.SIZE));
     }
 
     /** Reads one block in the layout of EndlessIDs, with a block ID of 0x123456 and metadata 0x789A at index 1. */
@@ -64,13 +64,13 @@ class EndlessIdsFormatTest {
     void readsTheLayoutOfEndlessIds() {
         final int INDEX = 1;
         NBTTagCompound sectionTag = new NBTTagCompound();
-        byte[] blocks = new byte[PalettizedSection.SIZE];
-        byte[] add = new byte[PalettizedSection.SIZE / 2];
-        byte[] blocksB2Hi = new byte[PalettizedSection.SIZE / 2];
-        byte[] blocksB3 = new byte[PalettizedSection.SIZE];
-        byte[] data = new byte[PalettizedSection.SIZE / 2];
-        byte[] data1High = new byte[PalettizedSection.SIZE / 2];
-        byte[] data2 = new byte[PalettizedSection.SIZE];
+        byte[] blocks = new byte[IPalettizedSection.SIZE];
+        byte[] add = new byte[IPalettizedSection.SIZE / 2];
+        byte[] blocksB2Hi = new byte[IPalettizedSection.SIZE / 2];
+        byte[] blocksB3 = new byte[IPalettizedSection.SIZE];
+        byte[] data = new byte[IPalettizedSection.SIZE / 2];
+        byte[] data1High = new byte[IPalettizedSection.SIZE / 2];
+        byte[] data2 = new byte[IPalettizedSection.SIZE];
         // an odd index is in the high half of its byte in a nibble array
         blocks[INDEX] = 0x56;
         add[INDEX >> 1] = 0x40;
@@ -103,7 +103,7 @@ class EndlessIdsFormatTest {
 
     private static int[] generateValues(EndlessIdsFormat format, int maxValue) {
         Random random = new Random(SEED + Objects.hash(format.name(), maxValue));
-        int[] values = new int[PalettizedSection.SIZE];
+        int[] values = new int[IPalettizedSection.SIZE];
         for (int i = 0; i < values.length; i++) {
             values[i] = random.nextInt(maxValue + 1);
         }
@@ -128,7 +128,7 @@ class EndlessIdsFormatTest {
             /** Returns the array read back from a packet, and checks that the read ends where the write ended. */
             @Override
             PalettizedArray<?> writeAndRead(EndlessIdsFormat format, PalettizedArray<?> array) {
-                final int BUFFER_BYTES = 4 * PalettizedSection.SIZE;
+                final int BUFFER_BYTES = 4 * IPalettizedSection.SIZE;
                 ByteBuffer buffer = ByteBuffer.allocate(BUFFER_BYTES);
                 int flag = format.writePacket(array, buffer);
                 int written = buffer.position();

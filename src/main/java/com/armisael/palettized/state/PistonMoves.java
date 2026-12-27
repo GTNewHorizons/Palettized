@@ -19,7 +19,7 @@ import com.gtnewhorizon.gtnhlib.api.blockstate.SavedProperty;
 
 /**
  * Keeps the saved values of a block while a piston moves the block. {@link TileEntityPiston} stores the block and the
- * metadata, and {@link PalettizedPiston} adds the state.
+ * metadata, and {@link IPalettizedPiston} adds the state.
  */
 public final class PistonMoves {
 
@@ -84,7 +84,7 @@ public final class PistonMoves {
             && state.getMetadata() == piston.getBlockMetadata();
         if (isMovedBlock && state.getDefinition()
             .hasSavedProperties()) {
-            ((PalettizedPiston) piston).palettized$setMovedState(state);
+            ((IPalettizedPiston) piston).palettized$setMovedState(state);
         }
     }
 

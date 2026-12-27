@@ -7,12 +7,12 @@ import net.minecraft.network.play.server.S23PacketBlockChange;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 
-import com.armisael.palettized.section.PalettizedBlockChange;
+import com.armisael.palettized.section.IPalettizedBlockChange;
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
 
 /** Adds the state with saved values to a block change packet. */
 @Mixin(S23PacketBlockChange.class)
-public abstract class MixinS23PacketBlockChange implements PalettizedBlockChange {
+public abstract class MixinS23PacketBlockChange implements IPalettizedBlockChange {
 
     @Unique
     @Nullable

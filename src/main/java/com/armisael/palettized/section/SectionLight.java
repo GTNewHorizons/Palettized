@@ -14,7 +14,7 @@ import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
  */
 public final class SectionLight {
 
-    public static final int BYTES = PalettizedSection.SIZE / 2;
+    public static final int BYTES = IPalettizedSection.SIZE / 2;
     public static final int MAX_SECTION_PACKET_BYTES = 2 * BYTES;
     static final int MAX_VALUE = 15;
     private static final int DEPTH_BITS = 4;
@@ -71,7 +71,7 @@ public final class SectionLight {
     }
 
     static void setTerrainLight(Chunk chunk, ExtendedBlockStorage section, Terrain<?> terrain) {
-        PalettizedSection palettized = (PalettizedSection) section;
+        IPalettizedSection palettized = (IPalettizedSection) section;
         palettized.palettized$setLightBytes(LightLayer.BLOCK, terrain.blockLight());
         if (hasSky(chunk)) {
             byte[] skyBytes = terrain.skyLight();
@@ -81,9 +81,9 @@ public final class SectionLight {
 
     public static void copySection(ExtendedBlockStorage from, ExtendedBlockStorage to) {
         for (LightLayer layer : LightLayer.values()) {
-            byte[] lightBytes = ((PalettizedSection) from).palettized$getLightBytes(layer);
+            byte[] lightBytes = ((IPalettizedSection) from).palettized$getLightBytes(layer);
             if (lightBytes != null) {
-                ((PalettizedSection) to).palettized$setLightBytes(layer, lightBytes.clone());
+                ((IPalettizedSection) to).palettized$setLightBytes(layer, lightBytes.clone());
             }
         }
     }
@@ -107,7 +107,7 @@ public final class SectionLight {
     }
 
     public static void writeSectionPacket(Chunk chunk, ExtendedBlockStorage section, ByteBuffer buffer) {
-        PalettizedSection palettized = (PalettizedSection) section;
+        IPalettizedSection palettized = (IPalettizedSection) section;
         buffer.put(palettized.palettized$getLightBytes(LightLayer.BLOCK));
         if (hasSky(chunk)) {
             byte[] skyBytes = palettized.palettized$getLightBytes(LightLayer.SKY);
@@ -125,7 +125,7 @@ public final class SectionLight {
     private static void readLayerPacket(ExtendedBlockStorage section, ByteBuffer buffer, LightLayer layer) {
         byte[] lightBytes = new byte[BYTES];
         buffer.get(lightBytes);
-        ((PalettizedSection) section).palettized$setLightBytes(layer, lightBytes);
+        ((IPalettizedSection) section).palettized$setLightBytes(layer, lightBytes);
     }
 
     private static boolean hasSky(Chunk chunk) {

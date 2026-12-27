@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.armisael.palettized.biome.ColumnBiomes;
-import com.armisael.palettized.biome.PalettizedColumn;
+import com.armisael.palettized.biome.IPalettizedColumn;
 import com.falsepattern.endlessids.constants.ExtendedConstants;
 import com.falsepattern.endlessids.mixin.helpers.ChunkBiomeHook;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
@@ -29,7 +29,7 @@ import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
  * Before ArchaicFix (1100)
  */
 @Mixin(value = Chunk.class, priority = 1000)
-public abstract class MixinChunkBiomes implements PalettizedColumn, ChunkBiomeHook {
+public abstract class MixinChunkBiomes implements IPalettizedColumn, ChunkBiomeHook {
 
     @Shadow
     public World worldObj;

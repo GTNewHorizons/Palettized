@@ -8,7 +8,7 @@ import javax.annotation.Nullable;
  * Numbers the (block ID, metadata) pairs of one section from 0 in first-call order of {@link #getValue}.
  * {@code LocalStates} doesn't use the block registry. Saved values are dropped.
  */
-final class LocalStates implements StateCodec {
+final class LocalStates implements IStateCodec {
 
     private static final int INITIAL_SLOTS = 64;
 

@@ -17,7 +17,7 @@ import net.minecraftforge.common.util.Constants;
 
 import org.junit.jupiter.api.Test;
 
-import com.armisael.palettized.section.PalettizedSection;
+import com.armisael.palettized.section.IPalettizedSection;
 import com.armisael.palettized.section.TerrainFormat;
 import com.armisael.palettized.section.TestSections;
 import com.armisael.palettized.worldformat.RecordKey;
@@ -134,7 +134,7 @@ class ChunkRecordsTest {
             .getTagList("Sections", Constants.NBT.TAG_COMPOUND)
             .getCompoundTagAt(2);
         assertEquals(empty, read);
-        assertArrayEquals(new int[PalettizedSection.SIZE], TerrainFormat.readBlockIds(read));
+        assertArrayEquals(new int[IPalettizedSection.SIZE], TerrainFormat.readBlockIds(read));
     }
 
     private static NBTTagCompound createChunk() {

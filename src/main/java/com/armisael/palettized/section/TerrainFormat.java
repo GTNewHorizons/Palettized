@@ -20,7 +20,7 @@ import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArrayCodec;
  * {@link #TAG}. Words are little-endian.
  *
  * <pre>
- *     states       the packet form of {@link PalettizedArrayCodec}, with {@link StateCodec} as the value codec
+ *     states       the packet form of {@link PalettizedArrayCodec}, with {@link IStateCodec} as the value codec
  *     block light  a byte of 0 to 15 when every block has that value, or 255 and then 2,048 bytes
  *     skylight     the same. A world without sky doesn't have the part
  * </pre>
@@ -40,11 +40,11 @@ public final class TerrainFormat {
 
     private static byte[] createEmpty(@Nullable byte[] skyLight) {
         LocalStates states = new LocalStates();
-        PalettizedArray<?> air = new PalettizedArray<>(PalettizedSection.SIZE, states.getValue(0, 0), null);
+        PalettizedArray<?> air = new PalettizedArray<>(IPalettizedSection.SIZE, states.getValue(0, 0), null);
         return encode(new Terrain<>(air, SectionLight.getFilledBytes(0), skyLight), states);
     }
 
-    static byte[] encode(Terrain<?> terrain, StateCodec states) {
+    static byte[] encode(Terrain<?> terrain, IStateCodec states) {
         int capacity = MAX_BYTES;
         while (true) {
             ByteBuffer buffer = ByteBuffer.allocate(capacity)
@@ -57,7 +57,7 @@ public final class TerrainFormat {
                 }
                 return Arrays.copyOf(buffer.array(), buffer.position());
             } catch (BufferOverflowException exception) {
-                // `MAX_BYTES` fits a state with one saved value, and a state can have `StateCodec.MAX_SAVED_VALUES`
+                // `MAX_BYTES` fits a state with one saved value, and a state can have `IStateCodec.MAX_SAVED_VALUES`
                 capacity *= 2;
             }
         }
@@ -74,10 +74,10 @@ public final class TerrainFormat {
     }
 
     /** @throws IllegalArgumentException if the bytes are damaged */
-    static <T> Terrain<T> decode(byte[] terrain, StateCodec states, @Nullable IntFunction<T> resolver) {
+    static <T> Terrain<T> decode(byte[] terrain, IStateCodec states, @Nullable IntFunction<T> resolver) {
         ByteBuffer buffer = ByteBuffer.wrap(terrain)
             .order(ByteOrder.LITTLE_ENDIAN);
-        PalettizedArray<T> array = PalettizedArrayCodec.readPacket(buffer, PalettizedSection.SIZE, states, resolver);
+        PalettizedArray<T> array = PalettizedArrayCodec.readPacket(buffer, IPalettizedSection.SIZE, states, resolver);
         try {
             byte[] blockLight = getLight(buffer);
             return new Terrain<>(array, blockLight, buffer.hasRemaining() ? getLight(buffer) : null);
@@ -154,7 +154,7 @@ public final class TerrainFormat {
 
     private static int[] readStateParts(NBTTagCompound sectionTag, StatePart part) {
         LocalStates states = createStates();
-        int[] parts = new int[PalettizedSection.SIZE];
+        int[] parts = new int[IPalettizedSection.SIZE];
         decode(sectionTag.getByteArray(TAG), states, null).states()
             .copyValues(parts);
         for (int i = 0; i < parts.length; i++) {

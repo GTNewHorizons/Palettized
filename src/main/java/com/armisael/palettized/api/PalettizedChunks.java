@@ -27,15 +27,15 @@ import com.armisael.palettized.world.ChunkStorage;
  */
 public final class PalettizedChunks {
 
-    private static final List<ChunkConverter> CONVERTERS = new CopyOnWriteArrayList<>();
+    private static final List<IChunkConverter> CONVERTERS = new CopyOnWriteArrayList<>();
 
     private PalettizedChunks() {}
 
-    public static void registerConverter(ChunkConverter converter) {
+    public static void registerConverter(IChunkConverter converter) {
         CONVERTERS.add(converter);
     }
 
-    public static List<ChunkConverter> getConverters() {
+    public static List<IChunkConverter> getConverters() {
         return Collections.unmodifiableList(CONVERTERS);
     }
 

@@ -10,7 +10,7 @@ import net.minecraft.nbt.NBTTagCompound;
 
 import org.junit.jupiter.api.Test;
 
-import com.armisael.palettized.section.PalettizedSection;
+import com.armisael.palettized.section.IPalettizedSection;
 import com.armisael.palettized.section.TerrainFormat;
 import com.armisael.palettized.section.TestSections;
 
@@ -29,7 +29,7 @@ class PalettizedSectionsTest {
 
     @Test
     void sectionWithoutPaletteReadsAsNull() throws IOException {
-        int[] air = new int[PalettizedSection.SIZE];
+        int[] air = new int[IPalettizedSection.SIZE];
         assertNull(PalettizedSections.readBlockIds(TestSections.createEndlessIdsSection(0, air, air)));
     }
 

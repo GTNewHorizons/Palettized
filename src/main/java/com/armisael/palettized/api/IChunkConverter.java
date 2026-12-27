@@ -9,7 +9,7 @@ import net.minecraft.nbt.NBTTagCompound;
  * any chunk loads, and after FML restores the world's block IDs. Register a converter with
  * {@link PalettizedChunks#registerConverter} before a world loads.
  */
-public interface ChunkConverter {
+public interface IChunkConverter {
 
     /** Returns the name that marks the converter as finished in level.dat, such as the mod ID. */
     String getName();

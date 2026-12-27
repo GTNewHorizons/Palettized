@@ -34,8 +34,8 @@ public final class SectionStates {
     }
 
     public static PalettizedArray<BlockState> joinStates(PalettizedArray<?> blockIds, PalettizedArray<?> metadata) {
-        int[] blockIdValues = new int[PalettizedSection.SIZE];
-        int[] metadataValues = new int[PalettizedSection.SIZE];
+        int[] blockIdValues = new int[IPalettizedSection.SIZE];
+        int[] metadataValues = new int[IPalettizedSection.SIZE];
         blockIds.copyValues(blockIdValues);
         metadata.copyValues(metadataValues);
         return joinStates(blockIdValues, metadataValues);
@@ -59,7 +59,7 @@ public final class SectionStates {
     }
 
     private static PalettizedArray<?> copyComponent(PalettizedArray<?> states, ToIntFunction<BlockState> component) {
-        int[] values = new int[PalettizedSection.SIZE];
+        int[] values = new int[IPalettizedSection.SIZE];
         copyComponent(states, values, component);
         return PalettizedArray.copyOf(values, null);
     }
