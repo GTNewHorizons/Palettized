@@ -20,7 +20,7 @@ import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
  *     block ID, metadata | SAVED_VALUES, count, number, number, ...
  * </pre>
  */
-public interface StateCodec extends PaletteValueCodec {
+public interface IStateCodec extends PaletteValueCodec {
 
     /** The bit of the metadata int that marks saved values after the metadata. */
     int SAVED_VALUES = StateStorage.MAX_METADATA + 1;

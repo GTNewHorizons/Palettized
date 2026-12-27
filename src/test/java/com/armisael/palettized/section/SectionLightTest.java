@@ -28,8 +28,8 @@ class SectionLightTest {
     @ParameterizedTest
     @MethodSource("lightValues")
     void onlyALayerOfOneValueIsFound(int value) {
-        int[] changedIndices = { 0, 1, PalettizedSection.SIZE - 1,
-            new Random(SEED + value).nextInt(PalettizedSection.SIZE) };
+        int[] changedIndices = { 0, 1, IPalettizedSection.SIZE - 1,
+            new Random(SEED + value).nextInt(IPalettizedSection.SIZE) };
 
         assertEquals(value, SectionLight.findSingleValue(SectionLight.expand(value).data));
         for (int index : changedIndices) {

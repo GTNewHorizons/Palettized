@@ -6,7 +6,7 @@ import net.minecraft.world.chunk.Chunk;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 
-import com.armisael.palettized.section.PalettizedSection;
+import com.armisael.palettized.section.IPalettizedSection;
 import com.armisael.palettized.state.StateStorage;
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
 import com.gtnewhorizon.gtnhlib.api.blockstate.IBlockStateAccess;
@@ -29,7 +29,7 @@ public abstract class MixinChunkCache implements IBlockStateAccess {
         int row = (z >> 4) - chunkZ;
         boolean isInCache = column >= 0 && column < chunkArray.length && row >= 0 && row < chunkArray[column].length;
         Chunk chunk = isInCache ? chunkArray[column][row] : null;
-        PalettizedSection section = chunk != null ? PalettizedSection.findSection(chunk, y) : null;
+        IPalettizedSection section = chunk != null ? IPalettizedSection.findSection(chunk, y) : null;
         return section != null ? section.palettized$getState(x & 15, y & 15, z & 15) : StateStorage.AIR;
     }
 }

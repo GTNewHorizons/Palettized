@@ -19,7 +19,7 @@ import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArrayCodec;
 
 /**
- * Checks that {@link PalettizedFormat} and {@link StateCodec} as the value codec read back the block ID and
+ * Checks that {@link PalettizedFormat} and {@link IStateCodec} as the value codec read back the block ID and
  * metadata of each entry.
  */
 class PalettizedFormatTest {
@@ -71,12 +71,12 @@ class PalettizedFormatTest {
 
         LocalStates readStates = new LocalStates();
         PalettizedArray<?> read = PalettizedArrayCodec
-            .readInts(sectionTag.getIntArray(PalettizedFormat.TAG), PalettizedSection.SIZE, readStates, null);
+            .readInts(sectionTag.getIntArray(PalettizedFormat.TAG), IPalettizedSection.SIZE, readStates, null);
         assertArrayEquals(blockIds, TestSections.decodeBlockIds(readStates, read));
         assertArrayEquals(metadata, TestSections.decodeMetadata(readStates, read));
         assertArrayEquals(blockIds, PalettizedSections.readBlockIds(sectionTag));
         assertArrayEquals(metadata, PalettizedSections.readMetadata(sectionTag));
-        int[] air = new int[PalettizedSection.SIZE];
+        int[] air = new int[IPalettizedSection.SIZE];
         assertArrayEquals(air, TestSections.readEndlessIdsValues(EndlessIdsFormat.BLOCK_IDS, sectionTag));
         assertArrayEquals(air, TestSections.readEndlessIdsValues(EndlessIdsFormat.METADATA, sectionTag));
         assertEquals(SECTION_Y, sectionTag.getByte("Y"));
@@ -91,7 +91,7 @@ class PalettizedFormatTest {
             @Override
             PalettizedArray<?> writeAndRead(PalettizedArray<?> states, LocalStates written, LocalStates readStates) {
                 int[] ints = PalettizedArrayCodec.writeInts(states, written);
-                return PalettizedArrayCodec.readInts(ints, PalettizedSection.SIZE, readStates, null);
+                return PalettizedArrayCodec.readInts(ints, IPalettizedSection.SIZE, readStates, null);
             }
         },
         PACKET {
@@ -105,7 +105,7 @@ class PalettizedFormatTest {
                 ByteBuffer buffer = ByteBuffer.allocate(PalettizedFormat.MAX_SECTION_PACKET_BYTES);
                 PalettizedArrayCodec.writePacket(states, written, buffer);
                 buffer.flip();
-                return PalettizedArrayCodec.readPacket(buffer, PalettizedSection.SIZE, readStates, null);
+                return PalettizedArrayCodec.readPacket(buffer, IPalettizedSection.SIZE, readStates, null);
             }
         };
 

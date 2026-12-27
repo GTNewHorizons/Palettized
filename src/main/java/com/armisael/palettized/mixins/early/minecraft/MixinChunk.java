@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
-import com.armisael.palettized.section.PalettizedSection;
+import com.armisael.palettized.section.IPalettizedSection;
 import com.armisael.palettized.state.PistonMoves;
 import com.armisael.palettized.state.StateStorage;
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
@@ -39,7 +39,7 @@ public abstract class MixinChunk {
             target = "Lnet/minecraft/world/chunk/storage/ExtendedBlockStorage;func_150818_a(IIILnet/minecraft/block/Block;)V"))
     private void palettized$setBlockAndMetadata(ExtendedBlockStorage section, int x, int y, int z, Block block,
         int chunkX, int worldY, int chunkZ, Block changedBlock, int metadata) {
-        PalettizedSection palettizedSection = (PalettizedSection) section;
+        IPalettizedSection palettizedSection = (IPalettizedSection) section;
         int worldX = xPosition << 4 | x;
         int worldZ = zPosition << 4 | z;
         if (block == Blocks.piston_extension) {

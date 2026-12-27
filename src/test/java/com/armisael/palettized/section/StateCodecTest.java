@@ -10,7 +10,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
-/** Checks the saved values of {@link StateCodec} entries in saves. */
+/** Checks the saved values of {@link IStateCodec} entries in saves. */
 class StateCodecTest {
 
     /** A codec that drops saved values reads the whole entry, so the entry after it reads as written. */
@@ -18,7 +18,7 @@ class StateCodecTest {
     void entryWithSavedValuesIsReadWhole() {
         final int BLOCK_ID = 300;
         final int METADATA = 7;
-        int[] entries = { BLOCK_ID, METADATA | StateCodec.SAVED_VALUES, 3, 5, -1, 0, BLOCK_ID + 1, METADATA + 1 };
+        int[] entries = { BLOCK_ID, METADATA | IStateCodec.SAVED_VALUES, 3, 5, -1, 0, BLOCK_ID + 1, METADATA + 1 };
         LocalStates states = new LocalStates();
         Iterator<Integer> input = toList(entries).iterator();
         int first = states.readValue(input::next);
@@ -32,8 +32,8 @@ class StateCodecTest {
 
     @Test
     void damagedSavedValuesThrow() {
-        int[][] entries = { { 1, StateCodec.SAVED_VALUES, -1 },
-            { 1, StateCodec.SAVED_VALUES, StateCodec.MAX_SAVED_VALUES + 1 }, { 1, StateCodec.SAVED_VALUES << 1 } };
+        int[][] entries = { { 1, IStateCodec.SAVED_VALUES, -1 },
+            { 1, IStateCodec.SAVED_VALUES, IStateCodec.MAX_SAVED_VALUES + 1 }, { 1, IStateCodec.SAVED_VALUES << 1 } };
         for (int[] entry : entries) {
             Iterator<Integer> input = toList(entry).iterator();
             assertThrows(IllegalArgumentException.class, () -> new LocalStates().readValue(input::next));

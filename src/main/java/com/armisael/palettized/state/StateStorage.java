@@ -10,7 +10,7 @@ import net.minecraft.world.World;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
-import com.armisael.palettized.section.PalettizedSection;
+import com.armisael.palettized.section.IPalettizedSection;
 import com.github.bsideup.jabel.Desugar;
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockState;
 import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
@@ -77,7 +77,7 @@ public final class StateStorage implements IBlockStateStorage {
 
     @Override
     public BlockState getState(World world, int x, int y, int z) {
-        PalettizedSection section = findSection(world, x, y, z);
+        IPalettizedSection section = findSection(world, x, y, z);
         return section != null ? section.palettized$getState(x & 15, y & 15, z & 15) : AIR;
     }
 
@@ -92,7 +92,7 @@ public final class StateStorage implements IBlockStateStorage {
         if (oldState.getBlock() != block) {
             return setBlockWithState(x, y, z, state, () -> world.setBlock(x, y, z, block, metadata, flags));
         }
-        PalettizedSection section = findSection(world, x, y, z);
+        IPalettizedSection section = findSection(world, x, y, z);
         // the state of an unregistered block ID reads as air, so a position without a section gets here too
         if (section == null) {
             return false;
@@ -111,15 +111,15 @@ public final class StateStorage implements IBlockStateStorage {
 
     @Override
     public PalettizedArray<BlockState> getSectionStates(ExtendedBlockStorage section) {
-        return ((PalettizedSection) section).palettized$getStates();
+        return ((IPalettizedSection) section).palettized$getStates();
     }
 
     @Nullable
-    private static PalettizedSection findSection(World world, int x, int y, int z) {
+    private static IPalettizedSection findSection(World world, int x, int y, int z) {
         // the x and z limits of World.getBlock()
         final int MAX_COORDINATE = 30_000_000;
         boolean isInWorld = x >= -MAX_COORDINATE && x < MAX_COORDINATE && z >= -MAX_COORDINATE && z < MAX_COORDINATE;
-        return isInWorld ? PalettizedSection.findSection(world.getChunkFromBlockCoords(x, z), y) : null;
+        return isInWorld ? IPalettizedSection.findSection(world.getChunkFromBlockCoords(x, z), y) : null;
     }
 
     /**

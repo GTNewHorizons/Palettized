@@ -10,8 +10,8 @@ import net.minecraft.nbt.NBTTagCompound;
 
 import org.junit.jupiter.api.Test;
 
+import com.armisael.palettized.section.IPalettizedSection;
 import com.armisael.palettized.section.PalettizedFormat;
-import com.armisael.palettized.section.PalettizedSection;
 import com.armisael.palettized.section.TestSections;
 
 /** Checks that {@link PalettizedSections} reads the block IDs of saved sections, and rejects damaged sections. */
@@ -29,14 +29,14 @@ class PalettizedSectionsTest {
 
     @Test
     void sectionWithoutPaletteReadsAsNull() throws IOException {
-        int[] air = new int[PalettizedSection.SIZE];
+        int[] air = new int[IPalettizedSection.SIZE];
         assertNull(PalettizedSections.readBlockIds(TestSections.createEndlessIdsSection(0, air, air)));
     }
 
     @Test
     void damagedSectionThrowsIOException() {
         NBTTagCompound sectionTag = new NBTTagCompound();
-        sectionTag.setIntArray(PalettizedFormat.TAG, new int[] { PalettizedSection.SIZE + 1 });
+        sectionTag.setIntArray(PalettizedFormat.TAG, new int[] { IPalettizedSection.SIZE + 1 });
         assertThrows(IOException.class, () -> PalettizedSections.readBlockIds(sectionTag));
     }
 }

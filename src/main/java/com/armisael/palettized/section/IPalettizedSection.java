@@ -15,19 +15,19 @@ import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
  * {@link net.minecraft.world.chunk.storage.ExtendedBlockStorage}. The values of the array are state IDs, and the
  * objects are the {@link BlockState} of each ID.
  */
-public interface PalettizedSection {
+public interface IPalettizedSection {
 
     int SIZE = 4096;
 
     /** Returns the section at the block height {@code y}, or null when the chunk doesn't have the section. */
     @Nullable
-    static PalettizedSection findSection(Chunk chunk, int y) {
+    static IPalettizedSection findSection(Chunk chunk, int y) {
         int sectionY = y >> 4;
         if (chunk instanceof ISectionProvider provider) {
-            return (PalettizedSection) provider.palettized$getSection(sectionY);
+            return (IPalettizedSection) provider.palettized$getSection(sectionY);
         }
         ExtendedBlockStorage[] sections = chunk.getBlockStorageArray();
-        return sectionY >= 0 && sectionY < sections.length ? (PalettizedSection) sections[sectionY] : null;
+        return sectionY >= 0 && sectionY < sections.length ? (IPalettizedSection) sections[sectionY] : null;
     }
 
     PalettizedArray<BlockState> palettized$getStates();

@@ -17,7 +17,7 @@ import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
 import com.armisael.palettized.Palettized;
 import com.armisael.palettized.biome.ColumnBiomes;
-import com.armisael.palettized.biome.PalettizedColumn;
+import com.armisael.palettized.biome.IPalettizedColumn;
 import com.armisael.palettized.height.ColumnHeights;
 import com.armisael.palettized.state.StateStorage;
 import com.falsepattern.chunk.api.DataManager;
@@ -120,7 +120,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
 
     @Override
     public void writeChunkToNBT(Chunk chunk, NBTTagCompound levelTag) {
-        PalettizedColumn column = (PalettizedColumn) chunk;
+        IPalettizedColumn column = (IPalettizedColumn) chunk;
         column.palettized$narrowBiomes();
         ColumnBiomes.writeNbt(column.palettized$getBiomes(), levelTag);
         ColumnHeights.writeNbt(chunk.heightMap, levelTag);
@@ -130,7 +130,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
     /** A damaged biome tag leaves the biomes unset, and a damaged height tag leaves the heights at 0. */
     @Override
     public void readChunkFromNBT(Chunk chunk, NBTTagCompound levelTag) {
-        PalettizedColumn column = (PalettizedColumn) chunk;
+        IPalettizedColumn column = (IPalettizedColumn) chunk;
         try {
             column.palettized$setBiomes(ColumnBiomes.readNbt(levelTag));
         } catch (IllegalArgumentException exception) {
@@ -148,8 +148,8 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
 
     @Override
     public void cloneChunk(Chunk from, Chunk to) {
-        PalettizedArray<?> biomes = ((PalettizedColumn) from).palettized$getBiomes();
-        ((PalettizedColumn) to).palettized$setBiomes(ColumnBiomes.copy(biomes));
+        PalettizedArray<?> biomes = ((IPalettizedColumn) from).palettized$getBiomes();
+        ((IPalettizedColumn) to).palettized$setBiomes(ColumnBiomes.copy(biomes));
         to.heightMap = from.heightMap.clone();
         to.isLightPopulated = from.isLightPopulated;
     }
@@ -166,7 +166,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
         PalettizedFormat.writeChunkPacket(chunk, subChunkMask, buffer);
         SectionLight.writeChunkPacket(chunk, subChunkMask, buffer);
         if (forceUpdate) {
-            ColumnBiomes.writePacket(((PalettizedColumn) chunk).palettized$getBiomes(), buffer);
+            ColumnBiomes.writePacket(((IPalettizedColumn) chunk).palettized$getBiomes(), buffer);
         }
     }
 
@@ -175,7 +175,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
         PalettizedFormat.readChunkPacket(chunk, subChunkMask, buffer);
         SectionLight.readChunkPacket(chunk, subChunkMask, buffer);
         if (forceUpdate) {
-            ((PalettizedColumn) chunk).palettized$setBiomes(ColumnBiomes.readPacket(buffer));
+            ((IPalettizedColumn) chunk).palettized$setBiomes(ColumnBiomes.readPacket(buffer));
         }
     }
 
@@ -200,18 +200,18 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
     // chunk, and CubicChunks passes world coordinates
     @Override
     public void writeBlockToPacket(Chunk chunk, int x, int y, int z, S23PacketBlockChange packet) {
-        PalettizedSection section = PalettizedSection.findSection(chunk, y);
+        IPalettizedSection section = IPalettizedSection.findSection(chunk, y);
         BlockState state = section != null ? section.palettized$getState(x & 15, y & 15, z & 15) : null;
         boolean hasSavedValues = state != null && state.getDefinition()
             .hasSavedProperties();
-        ((PalettizedBlockChange) packet).palettized$setSavedState(hasSavedValues ? state : null);
+        ((IPalettizedBlockChange) packet).palettized$setSavedState(hasSavedValues ? state : null);
     }
 
     // the client calls this after World.setBlock() has set the packet's block and metadata with default saved values
     @Override
     public void readBlockFromPacket(Chunk chunk, int x, int y, int z, S23PacketBlockChange packet) {
         BlockState state = findSavedState(packet);
-        PalettizedSection section = PalettizedSection.findSection(chunk, y);
+        IPalettizedSection section = IPalettizedSection.findSection(chunk, y);
         if (state == null || section == null) {
             return;
         }
@@ -229,7 +229,7 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
     // saved values of another block or metadata
     @Nullable
     private static BlockState findSavedState(S23PacketBlockChange packet) {
-        BlockState state = ((PalettizedBlockChange) packet).palettized$getSavedState();
+        BlockState state = ((IPalettizedBlockChange) packet).palettized$getSavedState();
         boolean isPacketState = state != null && state.getBlock() == packet.field_148883_d
             && state.getMetadata() == packet.field_148884_e;
         return isPacketState ? state : null;
@@ -253,6 +253,6 @@ public final class PalettizedBlockManager implements DataManager.SubChunkDataMan
         BlockState state = savedIndex < 0 ? null
             : BlockStates.getState(packet.field_148883_d, packet.field_148884_e)
                 .withSavedIndex(savedIndex);
-        ((PalettizedBlockChange) packet).palettized$setSavedState(state);
+        ((IPalettizedBlockChange) packet).palettized$setSavedState(state);
     }
 }

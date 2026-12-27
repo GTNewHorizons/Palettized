@@ -16,8 +16,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.armisael.palettized.section.EndlessIdsFormat;
+import com.armisael.palettized.section.IPalettizedSection;
 import com.armisael.palettized.section.LightLayer;
-import com.armisael.palettized.section.PalettizedSection;
 import com.armisael.palettized.section.SectionLight;
 import com.armisael.palettized.state.StateStorage;
 import com.falsepattern.endlessids.Hooks;
@@ -32,7 +32,7 @@ import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
  * EndlessIDs adds.
  */
 @Mixin(value = ExtendedBlockStorage.class, priority = 2000)
-public abstract class MixinExtendedBlockStorage implements PalettizedSection, SubChunkBlockHook {
+public abstract class MixinExtendedBlockStorage implements IPalettizedSection, SubChunkBlockHook {
 
     // set() returns a copy for a value that a one-value array doesn't have, so a one-value array doesn't change. New
     // sections and sections of only air share this array until a set() of another state or a load replaces the

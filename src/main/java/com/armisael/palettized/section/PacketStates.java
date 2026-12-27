@@ -26,7 +26,7 @@ enum PacketStates implements PaletteValueCodec {
             output.accept(state.getMetadata());
             return;
         }
-        output.accept(state.getMetadata() | StateCodec.SAVED_VALUES);
+        output.accept(state.getMetadata() | IStateCodec.SAVED_VALUES);
         output.accept(state.getSavedIndex());
     }
 
@@ -35,10 +35,10 @@ enum PacketStates implements PaletteValueCodec {
     public int readValue(IntSupplier input) {
         int blockId = input.getAsInt();
         int rawMetadata = input.getAsInt();
-        int metadata = rawMetadata & ~StateCodec.SAVED_VALUES;
-        StateCodec.checkEntry(blockId, metadata);
+        int metadata = rawMetadata & ~IStateCodec.SAVED_VALUES;
+        IStateCodec.checkEntry(blockId, metadata);
         BlockState state = BlockStates.getState(blockId, metadata);
-        if ((rawMetadata & StateCodec.SAVED_VALUES) != 0) {
+        if ((rawMetadata & IStateCodec.SAVED_VALUES) != 0) {
             state = state.withSavedIndex(input.getAsInt());
         }
         return state.getStorageId();
