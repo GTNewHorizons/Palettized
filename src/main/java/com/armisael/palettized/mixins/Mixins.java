@@ -49,8 +49,8 @@ public enum Mixins implements IMixins {
                     "minecraft.MixinWorldServer")
             .setApplyIf(() -> true)
             .setPhase(Phase.EARLY)),
-    CONVERSION_PROGRESS(new MixinBuilder("The conversion pass's progress on the loading screen")
-            .addClientMixins("minecraft.MixinLoadingScreenRenderer")
+    LOADING_SCREEN_PROGRESS(new MixinBuilder("The progress of the conversion pass and of the close on the loading screen")
+            .addClientMixins("minecraft.MixinLoadingScreenRenderer", "minecraft.MixinMinecraft")
             .setApplyIf(() -> true)
             .setPhase(Phase.EARLY));
     // spotless:on

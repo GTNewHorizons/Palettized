@@ -30,6 +30,7 @@ import com.armisael.palettized.worldformat.PalettizedFolder;
 import com.armisael.palettized.worldformat.RecordKey;
 import com.armisael.palettized.worldformat.StoredRecord;
 import com.falsepattern.chunk.api.DataRegistry;
+import com.github.bsideup.jabel.Desugar;
 
 /**
  * Reads and writes the chunks of one dimension in its Palettized files. A thread of its own compacts and closes the
@@ -46,6 +47,9 @@ public final class ChunkStorage {
         thread.setDaemon(true);
         return thread;
     });
+
+    // the count over every dimension when a server stop begins, and 0 at other times
+    private static volatile int filesToCompact;
 
     private final Path dimensionFolder;
     private final PalettizedFolder palettizedFolder;
@@ -358,14 +362,18 @@ public final class ChunkStorage {
 
     private void finishSave() {
         MAINTENANCE.execute(() -> {
-            MinecraftServer server = MinecraftServer.getServer();
             // close() follows, and forces the files to disk
-            if (server != null && !server.isServerRunning()) {
+            if (isServerStopping()) {
                 return;
             }
             retryFailedSaves();
             palettizedFolder.finishSave();
         });
+    }
+
+    private static boolean isServerStopping() {
+        MinecraftServer server = MinecraftServer.getServer();
+        return server != null && !server.isServerRunning();
     }
 
     private void retryFailedSaves() {
@@ -403,10 +411,31 @@ public final class ChunkStorage {
 
     /** Compacts and closes the files without a wait. A later read or write opens a file again. */
     public void close() {
+        if (filesToCompact == 0 && isServerStopping()) {
+            filesToCompact = countFilesToCompact();
+        }
         MAINTENANCE.execute(() -> {
             retryFailedSaves();
             palettizedFolder.close();
         });
+    }
+
+    private static int countFilesToCompact() {
+        int files = 0;
+        for (ChunkStorage storage : STORAGES.values()) {
+            files += storage.palettizedFolder.countFilesToCompact();
+        }
+        return files;
+    }
+
+    /** Returns null unless a stopping server has files to compact. */
+    @Nullable
+    public static CloseProgress getCloseProgress() {
+        int files = filesToCompact;
+        if (files == 0) {
+            return null;
+        }
+        return new CloseProgress(Math.max(0, files - countFilesToCompact()), files);
     }
 
     /** Closes the files of every dimension, and waits until the compactions are done. */
@@ -428,6 +457,16 @@ public final class ChunkStorage {
         } catch (InterruptedException exception) {
             Thread.currentThread()
                 .interrupt();
+        } finally {
+            filesToCompact = 0;
+        }
+    }
+
+    @Desugar
+    public record CloseProgress(int compactedFiles, int files) {
+
+        public int getPercent() {
+            return 100 * compactedFiles / files;
         }
     }
 }

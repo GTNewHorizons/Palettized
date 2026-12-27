@@ -436,6 +436,16 @@ public final class PalettizedFolder {
         closeFile(opened);
     }
 
+    public int countFilesToCompact() {
+        int files = 0;
+        for (OpenFile opened : copyOpenFiles()) {
+            if (opened.file.needsCompaction()) {
+                files++;
+            }
+        }
+        return files;
+    }
+
     private synchronized List<OpenFile> copyOpenFiles() {
         return new ArrayList<>(files.values());
     }
