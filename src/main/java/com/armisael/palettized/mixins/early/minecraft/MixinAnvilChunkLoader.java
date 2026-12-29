@@ -42,9 +42,8 @@ public abstract class MixinAnvilChunkLoader {
             remap = true),
         cancellable = true)
     private void palettized$findChunk(World world, int x, int z, CallbackInfoReturnable<Boolean> cir) {
-        cir.setReturnValue(
-            ChunkStorage.of(chunkSaveLocation)
-                .canLoadChunk(x, z));
+        ChunkStorage storage = ChunkStorage.of(chunkSaveLocation);
+        cir.setReturnValue(world.isRemote ? storage.canFileHaveChunk(x, z) : storage.canLoadChunk(x, z));
     }
 
     @Inject(
@@ -57,8 +56,9 @@ public abstract class MixinAnvilChunkLoader {
         cancellable = true)
     private void palettized$readChunk(World world, int x, int z, CallbackInfoReturnable<Object[]> cir)
         throws IOException {
-        NBTTagCompound chunkTag = ChunkStorage.of(chunkSaveLocation)
-            .loadChunk(x, z);
+        ChunkStorage storage = ChunkStorage.of(chunkSaveLocation);
+        // Some mods read saved chunks for the client's world. loadChunk() would change which chunks writeChunk() skips
+        NBTTagCompound chunkTag = world.isRemote ? storage.readChunk(x, z) : storage.loadChunk(x, z);
         cir.setReturnValue(chunkTag != null ? checkedReadChunkFromNBT__Async(world, x, z, chunkTag) : null);
     }
 

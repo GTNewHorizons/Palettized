@@ -45,6 +45,8 @@ class ChunkStorageTest {
         final int VERSION_OFFSET = 7;
         ChunkStorage.of(folder.toFile())
             .writeChunk(0, 0, createChunk("original"));
+        ChunkStorage.of(folder.toFile())
+            .writeChunk(2, 0, createChunk("original"));
         ChunkStorage.closeAll();
         Path file = folder.resolve("region/r.0.0.palettized");
         byte[] original = Files.readAllBytes(file);
@@ -55,6 +57,7 @@ class ChunkStorageTest {
         ChunkStorage storage = ChunkStorage.of(folder.toFile());
         assertFalse(storage.canLoadChunk(0, 0));
         assertFalse(storage.canLoadChunk(1, 0));
+        assertTrue(storage.canFileHaveChunk(2, 0));
         assertThrows(IOException.class, () -> storage.loadChunk(0, 0));
         // another program had the file open, and closed it
         Files.write(file, original);
@@ -66,6 +69,10 @@ class ChunkStorageTest {
         assertNotNull(storage.loadChunk(0, 0));
         storage.writeChunk(0, 0, createChunk("changed"));
         assertFalse(Arrays.equals(original, Files.readAllBytes(file)));
+
+        // a failed read of another mod doesn't keep a loaded chunk from being saved
+        storage.writeChunk(2, 0, createChunk("changed"));
+        assertEquals("changed", readContent(storage.loadChunk(2, 0)));
 
         storage.writeChunk(1, 0, createChunk("new"));
         assertEquals("new", readContent(storage.loadChunk(1, 0)));

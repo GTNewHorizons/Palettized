@@ -216,7 +216,7 @@ public final class ChunkStorage {
         }
     }
 
-    private boolean canFileHaveChunk(int chunkX, int chunkZ) {
+    public boolean canFileHaveChunk(int chunkX, int chunkZ) {
         try {
             return palettizedFolder.hasChunk(chunkX, chunkZ);
         } catch (IOException exception) {
