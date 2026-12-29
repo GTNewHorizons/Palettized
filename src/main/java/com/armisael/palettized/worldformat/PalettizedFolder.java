@@ -446,8 +446,17 @@ public final class PalettizedFolder {
         return files;
     }
 
+    // a chunk that has a column and doesn't have sections reads as air. Put the zone files first, because flush() and
+    // finishSave() force the files to disk in this order
     private synchronized List<OpenFile> copyOpenFiles() {
-        return new ArrayList<>(files.values());
+        return files.entrySet()
+            .stream()
+            .sorted(
+                Comparator.comparing(
+                    file -> file.getKey()
+                        .isRegion()))
+            .map(Map.Entry::getValue)
+            .collect(Collectors.toList());
     }
 
     private void compact(OpenFile opened, boolean isInUse) {

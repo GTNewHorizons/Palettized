@@ -101,7 +101,8 @@ public final class ChunkStorage {
 
     /**
      * Returns the NBT of the chunk as {@link #readChunk} does. When the file can't be read, {@link #writeChunk} skips
-     * the chunk until a later call reads the chunk. When a record is damaged, {@link #writeChunk} replaces the chunk.
+     * the chunk until a later call reads the chunk, or until the file can be read and doesn't have the chunk. When a
+     * record is damaged, {@link #writeChunk} replaces the chunk.
      */
     @Nullable
     public NBTTagCompound loadChunk(int chunkX, int chunkZ) throws IOException {
@@ -186,10 +187,13 @@ public final class ChunkStorage {
     public void writeChunk(int chunkX, int chunkZ, NBTTagCompound chunkTag) throws IOException {
         final int MAX_FAILED_SAVES = 1024;
         long position = ChunkCoordIntPair.chunkXZ2Int(chunkX, chunkZ);
-        if (unreadChunks.contains(position)) {
+        if (unreadChunks.contains(position) && canFileHaveChunk(chunkX, chunkZ)) {
             Palettized.LOG.error("chunk.save.skipped folder={} chunkX={} chunkZ={}", dimensionFolder, chunkX, chunkZ);
             return;
         }
+        // canLoadChunk() returns false for a chunk that isn't in the file, and doesn't remove the position. Remove the
+        // position here
+        unreadChunks.remove(position);
         synchronized (failedSaves) {
             try {
                 appendChunk(chunkX, chunkZ, chunkTag);
@@ -209,6 +213,16 @@ public final class ChunkStorage {
                 // the game changes a compound during copy(), copy() throws, and the first put() keeps the save
                 failedSaves.put(position, (NBTTagCompound) chunkTag.copy());
             }
+        }
+    }
+
+    private boolean canFileHaveChunk(int chunkX, int chunkZ) {
+        try {
+            return palettizedFolder.hasChunk(chunkX, chunkZ);
+        } catch (IOException exception) {
+            Palettized.LOG
+                .error("chunk.find.failed folder={} chunkX={} chunkZ={}", dimensionFolder, chunkX, chunkZ, exception);
+            return true;
         }
     }
 

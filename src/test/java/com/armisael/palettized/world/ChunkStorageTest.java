@@ -36,7 +36,10 @@ class ChunkStorageTest {
         ChunkStorage.closeAll();
     }
 
-    /** After a read that fails, the game generates the chunk again and saves the new chunk. */
+    /**
+     * After a read that fails, the game generates the chunk again and saves the new chunk. A chunk that isn't in the
+     * file is saved once the file can be read.
+     */
     @Test
     void generatedChunkDoesNotReplaceAnUnreadableChunk() throws IOException {
         final int VERSION_OFFSET = 7;
@@ -51,6 +54,7 @@ class ChunkStorageTest {
 
         ChunkStorage storage = ChunkStorage.of(folder.toFile());
         assertFalse(storage.canLoadChunk(0, 0));
+        assertFalse(storage.canLoadChunk(1, 0));
         assertThrows(IOException.class, () -> storage.loadChunk(0, 0));
         // another program had the file open, and closed it
         Files.write(file, original);
@@ -62,6 +66,9 @@ class ChunkStorageTest {
         assertNotNull(storage.loadChunk(0, 0));
         storage.writeChunk(0, 0, createChunk("changed"));
         assertFalse(Arrays.equals(original, Files.readAllBytes(file)));
+
+        storage.writeChunk(1, 0, createChunk("new"));
+        assertEquals("new", readContent(storage.loadChunk(1, 0)));
     }
 
     /** The game saves an unchanged chunk only once, so a save that fails is written when the file is free again. */
