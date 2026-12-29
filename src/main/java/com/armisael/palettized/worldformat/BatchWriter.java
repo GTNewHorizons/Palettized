@@ -8,6 +8,7 @@ import java.util.Map;
 
 import javax.annotation.Nullable;
 
+import com.armisael.palettized.config.WorldFormatConfig;
 import com.github.luben.zstd.Zstd;
 import com.google.common.hash.HashCode;
 
@@ -41,9 +42,8 @@ final class BatchWriter {
     }
 
     void addGroup(List<GroupPayload.Member> members) {
-        final int ZSTD_LEVEL = 9;
         byte[] payload = GroupPayload.encode(members);
-        byte[] frame = Zstd.compress(payload, ZSTD_LEVEL);
+        byte[] frame = Zstd.compress(payload, WorldFormatConfig.compactionZstdLevel);
         RecordGroup group = new RecordGroup(
             nextStart(),
             PalettizedFileFormat.RECORD_HEADER_BYTES + frame.length,
@@ -99,7 +99,8 @@ final class BatchWriter {
     }
 
     private RecordLocation append(int typeCode, int key, byte[] payload, HashCode hash) {
-        return appendRecord(typeCode, key, Zstd.compress(payload), payload.length, hash);
+        byte[] frame = Zstd.compress(payload, WorldFormatConfig.saveZstdLevel);
+        return appendRecord(typeCode, key, frame, payload.length, hash);
     }
 
     private RecordLocation appendRecord(int typeCode, int key, byte[] frame, int rawLength, HashCode hash) {

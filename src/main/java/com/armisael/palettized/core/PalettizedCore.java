@@ -4,7 +4,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.armisael.palettized.config.WorldFormatConfig;
 import com.armisael.palettized.mixins.Mixins;
+import com.gtnewhorizon.gtnhlib.config.ConfigurationManager;
 import com.gtnewhorizon.gtnhmixins.IEarlyMixinLoader;
 import com.gtnewhorizon.gtnhmixins.builders.IMixins;
 
@@ -21,6 +23,10 @@ import cpw.mods.fml.relauncher.IFMLLoadingPlugin;
 // has the world before the conversion pass
 @IFMLLoadingPlugin.SortingIndex(1)
 public class PalettizedCore implements IFMLLoadingPlugin, IEarlyMixinLoader {
+
+    static {
+        ConfigurationManager.registerConfig(WorldFormatConfig.class);
+    }
 
     @Override
     public String getMixinConfig() {

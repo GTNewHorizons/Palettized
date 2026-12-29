@@ -37,6 +37,7 @@ import net.minecraft.world.ChunkCoordIntPair;
 import net.minecraft.world.ChunkPosition;
 
 import com.armisael.palettized.Palettized;
+import com.armisael.palettized.config.WorldFormatConfig;
 import com.armisael.palettized.section.PalettizedBlockManager;
 import com.github.bsideup.jabel.Desugar;
 import com.google.common.cache.Cache;
@@ -56,13 +57,11 @@ import com.google.common.hash.HashCode;
  */
 public final class PalettizedFile implements Closeable {
 
-    static final int MIN_DEAD_BYTES = 1 << 20;
     private static final int MAX_LOCAL_COLUMNS = 256;
-    private static final int MAX_LOADED_GROUP_BYTES = 1 << 25;
     // the groups used last, of all files. Groups of two files can be equal. weakKeys() compares the keys by identity
     private static final Cache<RecordGroup, GroupPayload> LOADED_GROUPS = CacheBuilder.newBuilder()
         .weakKeys()
-        .maximumWeight(MAX_LOADED_GROUP_BYTES)
+        .maximumWeight(WorldFormatConfig.getGroupCacheBytes())
         .weigher((RecordGroup group, GroupPayload payload) -> Math.max(group.size(), payload.getRawLength()))
         .build();
 
@@ -613,6 +612,8 @@ public final class PalettizedFile implements Closeable {
     private Map<Long, StoredRecord> readByOrderKey(List<Map.Entry<Long, RecordLocation>> records) throws IOException {
         Map<Long, StoredRecord> read = new LinkedHashMap<>();
         List<Map.Entry<Long, RecordLocation>> ungrouped = new ArrayList<>();
+        // `LOADED_GROUPS` can evict a group between two records of the group. Keep the groups of this read
+        Map<RecordGroup, GroupPayload> groups = new HashMap<>();
         for (Map.Entry<Long, RecordLocation> record : records) {
             RecordLocation location = record.getValue();
             if (location.group() == null) {
@@ -620,7 +621,9 @@ public final class PalettizedFile implements Closeable {
                 continue;
             }
             long orderKey = record.getKey();
-            GroupPayload group = readGroup(location.group());
+            GroupPayload loaded = groups.get(location.group());
+            GroupPayload group = loaded != null ? loaded : readGroup(location.group());
+            groups.put(location.group(), group);
             read.put(
                 orderKey,
                 new StoredRecord(
@@ -902,9 +905,12 @@ public final class PalettizedFile implements Closeable {
         return deadBytes + uninstalledBytes > 0 || hasNewRecords;
     }
 
-    /** Returns whether the file has more dead bytes than live bytes, and more than {@link #MIN_DEAD_BYTES}. */
+    /**
+     * Returns whether the file has more dead bytes than live bytes, and more than
+     * {@link WorldFormatConfig#getMinDeadBytes}.
+     */
     public synchronized boolean isDueForCompaction() {
-        return deadBytes + uninstalledBytes > Math.max(liveBytes, MIN_DEAD_BYTES);
+        return deadBytes + uninstalledBytes > Math.max(liveBytes, WorldFormatConfig.getMinDeadBytes());
     }
 
     public boolean isClosed() {
