@@ -1,8 +1,7 @@
 # Palettized
 
 Palettized makes multiple changes to world data to allow for lower memory use, faster saves/loads, and smaller save
-files. There are also other utilities provided. Features are modular, and can be enabled and disabled via the
-Palettized config (WIP).
+files. There are also other utilities provided.
 
 ## Features
 
@@ -14,6 +13,14 @@ Palettized config (WIP).
 4. **Biomes:** Chunks with one biome share the same small object. Chunks with more than one biome use a palette.
 5. **Saved block properties:** A block can have properties beyond its metadata, like modern Blockstates. Palettized 
    saves their values in the section's palette. Saved property names are stored globally in `level.dat`.
+
+## Configuration
+
+`config/Palettized/WorldFormat.cfg` has a few options to fine-tune the world format:
+
+- Zstd compression levels for saves and compaction
+- Chunk load cache size
+- Minimum outdated data before a file in use is compacted
 
 ## API
 

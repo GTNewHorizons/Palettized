@@ -9,6 +9,7 @@ import net.minecraftforge.common.DimensionManager;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.armisael.palettized.config.WorldFormatConfig;
 import com.armisael.palettized.section.PalettizedBlockManager;
 import com.armisael.palettized.state.SavedValueNumbers;
 import com.armisael.palettized.state.StateStorage;
@@ -16,6 +17,7 @@ import com.armisael.palettized.world.ChunkStorage;
 import com.falsepattern.chunk.api.DataRegistry;
 import com.falsepattern.endlessids.config.GeneralConfig;
 import com.github.luben.zstd.util.Native;
+import com.gtnewhorizon.gtnhlib.config.ConfigurationManager;
 
 import cpw.mods.fml.common.Mod;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
@@ -55,6 +57,7 @@ public class Palettized {
      */
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
+        ConfigurationManager.registerConfig(WorldFormatConfig.class);
         StateStorage.register();
         // with the setting off, EndlessIDs doesn't add its block access to sections, and ChunkAPI saves sections from
         // the vanilla block arrays that the palettes replace
