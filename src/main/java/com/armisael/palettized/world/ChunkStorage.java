@@ -26,6 +26,7 @@ import net.minecraft.world.chunk.storage.AnvilChunkLoader;
 import net.minecraft.world.storage.ThreadedFileIOBase;
 
 import com.armisael.palettized.Palettized;
+import com.armisael.palettized.worldformat.DamagedRecordException;
 import com.armisael.palettized.worldformat.PalettizedFolder;
 import com.armisael.palettized.worldformat.RecordKey;
 import com.armisael.palettized.worldformat.StoredRecord;
@@ -99,8 +100,8 @@ public final class ChunkStorage {
     }
 
     /**
-     * Returns the NBT of the chunk as {@link #readChunk} does. When the chunk can't be read, {@link #writeChunk} skips
-     * the chunk until a later call reads the chunk.
+     * Returns the NBT of the chunk as {@link #readChunk} does. When the file can't be read, {@link #writeChunk} skips
+     * the chunk until a later call reads the chunk. When a record is damaged, {@link #writeChunk} replaces the chunk.
      */
     @Nullable
     public NBTTagCompound loadChunk(int chunkX, int chunkZ) throws IOException {
@@ -114,6 +115,10 @@ public final class ChunkStorage {
             NBTTagCompound chunkTag = mergeRecords(chunkX, chunkZ, palettizedFolder.read(chunkX, chunkZ));
             unreadChunks.remove(position);
             return chunkTag;
+        } catch (DamagedRecordException exception) {
+            // the record stays damaged, and the game generates the chunk again. Let writeChunk() save that chunk
+            unreadChunks.remove(position);
+            throw exception;
         } catch (IOException exception) {
             unreadChunks.add(position);
             throw exception;
@@ -153,6 +158,10 @@ public final class ChunkStorage {
             } catch (IOException exception) {
                 if (record.key()
                     .equals(RecordKey.COLUMN)) {
+                    // the game generates the chunk again, and a save replaces the column and the sections. Copy the
+                    // region file and the zone file
+                    palettizedFolder.keepDamagedCopy(chunkX, sectionY, chunkZ, record.key());
+                    palettizedFolder.keepDamagedCopy(chunkX, sectionY, chunkZ, RecordKey.createTerrain(0));
                     throw exception;
                 }
                 Palettized.LOG.error(

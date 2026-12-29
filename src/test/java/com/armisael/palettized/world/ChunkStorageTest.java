@@ -89,7 +89,8 @@ class ChunkStorageTest {
     }
 
     /**
-     * A damaged record loads as missing, and a save of the same data replaces it. A copy of the file keeps the record.
+     * A damaged record loads as missing, and a save of the same data replaces it. A chunk with a damaged column doesn't
+     * load, and the next save replaces the chunk. Copies of the files keep the records.
      */
     @Test
     void damagedRecordStaysInACopy() throws IOException {
@@ -114,6 +115,23 @@ class ChunkStorageTest {
 
         assertEquals(sectionTag, storage.readSection(0, 0, 0));
         assertArrayEquals(damaged, Files.readAllBytes(folder.resolve("region/z.0.0.0.palettized.damaged")));
+
+        final int NEXT_REGION_CHUNK_X = 32;
+        storage.writeChunk(NEXT_REGION_CHUNK_X, 0, createChunk("original"));
+        storage.writeSection(NEXT_REGION_CHUNK_X, 0, 0, sectionTag);
+        ChunkStorage.closeAll();
+        Path columnFile = folder.resolve("region/r.1.0.palettized");
+        byte[] damagedColumn = Files.readAllBytes(columnFile);
+        damagedColumn[FRAME_OFFSET]++;
+        Files.write(columnFile, damagedColumn);
+        byte[] sections = Files.readAllBytes(folder.resolve("region/z.1.0.0.palettized"));
+
+        assertThrows(IOException.class, () -> storage.loadChunk(NEXT_REGION_CHUNK_X, 0));
+        storage.writeChunk(NEXT_REGION_CHUNK_X, 0, createChunk("generated"));
+
+        assertEquals("generated", readContent(storage.loadChunk(NEXT_REGION_CHUNK_X, 0)));
+        assertArrayEquals(damagedColumn, Files.readAllBytes(folder.resolve("region/r.1.0.palettized.damaged")));
+        assertArrayEquals(sections, Files.readAllBytes(folder.resolve("region/z.1.0.0.palettized.damaged")));
     }
 
     /** A file that can't be written doesn't stop the saves in the other files. */
