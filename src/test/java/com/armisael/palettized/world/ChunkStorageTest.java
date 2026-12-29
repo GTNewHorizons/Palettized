@@ -71,8 +71,15 @@ class ChunkStorageTest {
         Files.createDirectories(file);
         ChunkStorage storage = ChunkStorage.of(folder.toFile());
         storage.writeChunk(0, 0, createChunk("first"));
-        storage.writeChunk(0, 0, createChunk("second"));
-        assertEquals("second", readContent(storage.loadChunk(0, 0)));
+        NBTTagCompound saved = createChunk("second");
+        storage.writeChunk(0, 0, saved);
+        // a change to the saved or the loaded NBT doesn't reach the waiting save
+        saved.getCompoundTag("Level")
+            .setString("content", "changed");
+        NBTTagCompound loaded = storage.loadChunk(0, 0);
+        assertEquals("second", readContent(loaded));
+        loaded.getCompoundTag("Level")
+            .setString("content", "changed");
         Files.delete(file);
 
         ChunkStorage.closeAll();
@@ -81,7 +88,9 @@ class ChunkStorageTest {
         assertTrue(Files.isRegularFile(file));
     }
 
-    /** A damaged record loads as missing, and the next save replaces it. A copy of the file keeps the record. */
+    /**
+     * A damaged record loads as missing, and a save of the same data replaces it. A copy of the file keeps the record.
+     */
     @Test
     void damagedRecordStaysInACopy() throws IOException {
         // the header of the file, of the batch, and of the record
@@ -101,8 +110,9 @@ class ChunkStorageTest {
         assertFalse(
             storage.readSection(0, 0, 0)
                 .hasKey("Entities"));
-        storage.writeSection(0, 0, 0, new NBTTagCompound());
+        storage.writeSection(0, 0, 0, sectionTag);
 
+        assertEquals(sectionTag, storage.readSection(0, 0, 0));
         assertArrayEquals(damaged, Files.readAllBytes(folder.resolve("region/z.0.0.0.palettized.damaged")));
     }
 

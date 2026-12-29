@@ -99,15 +99,16 @@ public final class ChunkStorage {
     }
 
     /**
-     * Returns the NBT of the chunk as {@link #readChunk} does, without a copy. When the chunk can't be read,
-     * {@link #writeChunk} skips the chunk until a later call reads the chunk.
+     * Returns the NBT of the chunk as {@link #readChunk} does. When the chunk can't be read, {@link #writeChunk} skips
+     * the chunk until a later call reads the chunk.
      */
     @Nullable
     public NBTTagCompound loadChunk(int chunkX, int chunkZ) throws IOException {
         long position = ChunkCoordIntPair.chunkXZ2Int(chunkX, chunkZ);
         NBTTagCompound failedSave = failedSaves.get(position);
         if (failedSave != null) {
-            return failedSave;
+            // the game can change the NBT of a loaded chunk, and a retry reads `failedSaves` on another thread
+            return (NBTTagCompound) failedSave.copy();
         }
         try {
             NBTTagCompound chunkTag = mergeRecords(chunkX, chunkZ, palettizedFolder.read(chunkX, chunkZ));
@@ -195,6 +196,9 @@ public final class ChunkStorage {
                     chunkX,
                     chunkZ,
                     exception);
+                // ItemStack.writeToNBT() doesn't copy the compound of the item, so the game can change the NBT. When
+                // the game changes a compound during copy(), copy() throws, and the first put() keeps the save
+                failedSaves.put(position, (NBTTagCompound) chunkTag.copy());
             }
         }
     }
@@ -389,7 +393,9 @@ public final class ChunkStorage {
                 try {
                     appendChunk(chunkX, chunkZ, chunkTag);
                     failedSaves.remove(position);
-                } catch (IOException exception) {
+                } catch (IOException | RuntimeException exception) {
+                    // when writeChunk() couldn't copy the NBT, the game can change an item's compound during the retry.
+                    // The NBT classes then throw unchecked exceptions. Keep the save, and retry the other chunks
                     Palettized.LOG.error(
                         "chunk.retry.failed folder={} chunkX={} chunkZ={}",
                         dimensionFolder,

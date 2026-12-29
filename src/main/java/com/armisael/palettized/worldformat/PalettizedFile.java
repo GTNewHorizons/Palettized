@@ -28,6 +28,7 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongPredicate;
 import java.util.function.Predicate;
 
@@ -90,6 +91,8 @@ public final class PalettizedFile implements Closeable {
     private final Cache<Integer, SortedMap<Integer, byte[]>> localColumns = CacheBuilder.newBuilder()
         .maximumSize(MAX_LOCAL_COLUMNS)
         .build();
+    // the locations of damaged records. readOrMarkDamaged() adds a location without the lock of the file
+    private final Set<RecordLocation> damagedRecords = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
 
     private PalettizedFile(Path path, boolean hasSections, Set<String> installedManagers) throws IOException {
@@ -628,7 +631,9 @@ public final class PalettizedFile implements Closeable {
                 orderKey,
                 new StoredRecord(
                     toRecordKey(orderKey),
-                    () -> StoredRecord.checkHash(group.get(orderKey), location.hash())));
+                    () -> readOrMarkDamaged(
+                        location,
+                        () -> StoredRecord.checkHash(group.get(orderKey), location.hash()))));
         }
         readUngrouped(ungrouped, read);
         return read;
@@ -665,15 +670,25 @@ public final class PalettizedFile implements Closeable {
                 byte[] frame = new byte[record.getValue()
                     .size() - PalettizedFileFormat.RECORD_HEADER_BYTES];
                 run.get(frame);
-                HashCode hash = record.getValue()
-                    .hash();
+                RecordLocation location = record.getValue();
                 read.put(
                     record.getKey(),
                     new StoredRecord(
                         toRecordKey(record.getKey()),
-                        () -> StoredRecord.decompress(frame, rawLength, hash)));
+                        () -> readOrMarkDamaged(
+                            location,
+                            () -> StoredRecord.decompress(frame, rawLength, location.hash()))));
             }
             first = last + 1;
+        }
+    }
+
+    private byte[] readOrMarkDamaged(RecordLocation location, StoredRecord.Payload payload) throws IOException {
+        try {
+            return payload.decompress();
+        } catch (DamagedRecordException exception) {
+            damagedRecords.add(location);
+            throw exception;
         }
     }
 
@@ -743,8 +758,10 @@ public final class PalettizedFile implements Closeable {
             long orderKey = PalettizedFileFormat.packOrderKey(column, key.type(), manager, sectionY);
             HashCode hash = PalettizedFileFormat.hashPayload(payload.getValue());
             RecordLocation current = index.get(orderKey);
-            if (current == null || !current.hash()
-                .equals(hash)) {
+            // a damaged record can have the hash of the same payload
+            if (current == null || damagedRecords.contains(current)
+                || !current.hash()
+                    .equals(hash)) {
                 batch.addPayload(orderKey, payload.getValue(), hash);
             }
         }

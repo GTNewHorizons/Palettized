@@ -119,7 +119,8 @@ public class Palettized {
     // or load another world after this event
     @Mod.EventHandler
     public void serverStopped(FMLServerStoppedEvent event) {
-        SavedValueNumbers.unloadWorld();
+        // closeAll() can retry failed saves, and a save reads the numbers of the saved values
         ChunkStorage.closeAll();
+        SavedValueNumbers.unloadWorld();
     }
 }
