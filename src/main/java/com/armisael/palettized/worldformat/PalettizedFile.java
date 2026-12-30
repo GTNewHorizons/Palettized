@@ -72,7 +72,7 @@ public final class PalettizedFile implements Closeable {
     private RandomAccessFile file;
     // the next batch starts here
     private long end;
-    private SortedMap<Long, RecordLocation> index = new TreeMap<>();
+    private RecordIndex index = new RecordIndex(0);
     private List<String> managerNames = new ArrayList<>();
     @Nullable
     private RecordLocation namesLocation;
@@ -221,15 +221,13 @@ public final class PalettizedFile implements Closeable {
             writeHeader();
         }
         nameUnknownManagers();
-        for (Map.Entry<Long, RecordLocation> record : index.entrySet()) {
-            int size = record.getValue()
-                .size();
-            if (isInstalled(record.getKey())) {
-                liveBytes += size;
+        index.forEach((orderKey, location) -> {
+            if (isInstalled(orderKey)) {
+                liveBytes += location.size();
             } else {
-                uninstalledBytes += size;
+                uninstalledBytes += location.size();
             }
-        }
+        });
         liveBytes += getSize(namesLocation);
         newRecordsStart = end;
         recordCount = index.size();
@@ -262,16 +260,17 @@ public final class PalettizedFile implements Closeable {
         if (batch == null || batch.end() != trailerStart) {
             return false;
         }
-        SortedMap<Long, RecordLocation> loaded = new TreeMap<>();
+        PalettizedFileFormat.DecodedIndex loaded;
         try {
-            RecordLocation names = PalettizedFileFormat.decodeIndex(decompressIndex(batch), loaded);
+            loaded = PalettizedFileFormat.decodeIndex(decompressIndex(batch));
+            RecordLocation names = loaded.names();
             managerNames = names != null ? PalettizedFileFormat.decodeNames(readPayload(names)) : new ArrayList<>();
             namesLocation = names;
         } catch (IOException | BufferUnderflowException exception) {
             Palettized.LOG.warn("file.index.damaged file={}", path, exception);
             return false;
         }
-        index = loaded;
+        index = loaded.records();
         deadBytes = trailer.getLong();
         closingBytes = end - indexStart;
         return true;
@@ -303,7 +302,7 @@ public final class PalettizedFile implements Closeable {
 
     /** Builds the index from the batches. A batch that isn't whole, or doesn't match its hash, is skipped. */
     private void scanBatches() throws IOException {
-        index = new TreeMap<>();
+        index = new RecordIndex(0);
         managerNames = new ArrayList<>();
         namesLocation = null;
         deadBytes = 0;
@@ -452,13 +451,13 @@ public final class PalettizedFile implements Closeable {
     // list, so a record can have a position past the end of the list. Such a manager gets an empty name. Its records
     // are dead, and a new manager doesn't get its position
     private void nameUnknownManagers() {
-        for (long orderKey : index.keySet()) {
+        index.forEach((orderKey, location) -> {
             if (PalettizedFileFormat.getTypeCode(orderKey) == RecordType.MANAGER_DATA.getCode()) {
                 while (managerNames.size() <= PalettizedFileFormat.getManager(orderKey)) {
                     managerNames.add("");
                 }
             }
-        }
+        });
     }
 
     private static int getSize(@Nullable RecordLocation location) {
@@ -472,7 +471,7 @@ public final class PalettizedFile implements Closeable {
 
     /** Returns whether the file has the {@link RecordType#COLUMN} record of the column at {@code x, z} in the file. */
     public synchronized boolean hasColumn(int x, int z) {
-        return index.containsKey(
+        return index.contains(
             PalettizedFileFormat.packOrderKey(PalettizedFileFormat.packColumn(x, z), RecordType.COLUMN, 0, 0));
     }
 
@@ -601,8 +600,7 @@ public final class PalettizedFile implements Closeable {
     private List<Map.Entry<Long, RecordLocation>> selectInstalled(int x, int z, LongPredicate selected) {
         List<Map.Entry<Long, RecordLocation>> records = new ArrayList<>();
         for (Map.Entry<Long, RecordLocation> record : PalettizedFileFormat
-            .selectColumn(index, PalettizedFileFormat.packColumn(x, z))
-            .entrySet()) {
+            .selectColumn(index, PalettizedFileFormat.packColumn(x, z))) {
             if (isInstalled(record.getKey()) && !isLocalColumn(record.getKey()) && selected.test(record.getKey())) {
                 records.add(record);
             }
@@ -768,8 +766,8 @@ public final class PalettizedFile implements Closeable {
                 batch.addPayload(orderKey, payload.getValue(), hash);
             }
         }
-        for (long orderKey : PalettizedFileFormat.selectColumn(index, column)
-            .keySet()) {
+        for (Map.Entry<Long, RecordLocation> record : PalettizedFileFormat.selectColumn(index, column)) {
+            long orderKey = record.getKey();
             if (isLocalColumn(orderKey)) {
                 continue;
             }
@@ -941,7 +939,7 @@ public final class PalettizedFile implements Closeable {
     /** Returns the approximate heap size of the index. */
     public long getIndexBytes() {
         // the heap size of one entry of `index`, measured on a converted world
-        final int RECORD_BYTES = 145;
+        final int RECORD_BYTES = 38;
         return (long) recordCount * RECORD_BYTES;
     }
 
@@ -988,7 +986,7 @@ public final class PalettizedFile implements Closeable {
         deadBytes += closingBytes;
         closingBytes = 0;
         needsIndex = true;
-        SortedMap<Long, RecordLocation> live = new TreeMap<>(index);
+        SortedMap<Long, RecordLocation> live = index.toMap();
         live.keySet()
             .removeIf(orderKey -> !isInstalled(orderKey));
         return new Snapshot(live, managerNames, end, deadBytes, newRecordsStart);
@@ -1104,17 +1102,16 @@ public final class PalettizedFile implements Closeable {
 
     private FileState moveRecords(Snapshot snapshot, CompactedFile copy) {
         long tailDistance = copy.end() - snapshot.end();
-        SortedMap<Long, RecordLocation> moved = new TreeMap<>();
-        for (Map.Entry<Long, RecordLocation> record : index.entrySet()) {
-            RecordLocation location = record.getValue();
+        RecordIndex moved = new RecordIndex(index.size());
+        index.forEach((orderKey, location) -> {
             RecordLocation movedLocation = location.start() >= snapshot.end() ? location.moveBy(tailDistance)
                 : copy.records()
-                    .get(record.getKey());
+                    .get(orderKey);
             // the copy doesn't have the records of uninstalled managers
             if (movedLocation != null) {
-                moved.put(record.getKey(), movedLocation);
+                moved.put(orderKey, movedLocation);
             }
-        }
+        });
         RecordLocation names = namesLocation;
         if (names != null) {
             names = names.start() >= snapshot.end() ? names.moveBy(tailDistance) : copy.names();
@@ -1126,9 +1123,7 @@ public final class PalettizedFile implements Closeable {
         index = moved.index();
         namesLocation = moved.names();
         liveBytes = getSize(namesLocation);
-        for (RecordLocation location : index.values()) {
-            liveBytes += location.size();
-        }
+        index.forEach((orderKey, location) -> liveBytes += location.size());
         end = moved.end() + closingLength;
         deadBytes = moved.deadBytes();
         uninstalledBytes = 0;
@@ -1217,6 +1212,5 @@ public final class PalettizedFile implements Closeable {
 
     /** Where the records of a file are. The index and the trailer at the end of the file don't count. */
     @Desugar
-    private record FileState(SortedMap<Long, RecordLocation> index, @Nullable RecordLocation names, long end,
-        long deadBytes) {}
+    private record FileState(RecordIndex index, @Nullable RecordLocation names, long end, long deadBytes) {}
 }

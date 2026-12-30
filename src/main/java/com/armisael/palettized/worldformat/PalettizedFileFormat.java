@@ -8,10 +8,10 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.SortedMap;
 
 import javax.annotation.Nullable;
 
+import com.github.bsideup.jabel.Desugar;
 import com.google.common.hash.HashCode;
 import com.google.common.hash.Hashing;
 
@@ -145,8 +145,8 @@ final class PalettizedFileFormat {
         return (int) orderKey >>> SECTION_SHIFT & SECTION_MASK;
     }
 
-    static <T> SortedMap<Long, T> selectColumn(SortedMap<Long, T> records, int column) {
-        return records.subMap((long) column << ORDER_COLUMN_SHIFT, (long) (column + 1) << ORDER_COLUMN_SHIFT);
+    static List<Map.Entry<Long, RecordLocation>> selectColumn(RecordIndex records, int column) {
+        return records.select((long) column << ORDER_COLUMN_SHIFT, (long) (column + 1) << ORDER_COLUMN_SHIFT);
     }
 
     static byte[] encodeNames(List<String> names) {
@@ -178,16 +178,16 @@ final class PalettizedFileFormat {
         return names;
     }
 
-    static byte[] encodeIndex(Map<Long, RecordLocation> records, @Nullable RecordLocation names) {
+    static byte[] encodeIndex(RecordIndex records, @Nullable RecordLocation names) {
         int count = records.size() + (names != null ? 1 : 0);
         Map<RecordGroup, Integer> groups = new HashMap<>();
         List<RecordGroup> groupList = new ArrayList<>();
-        for (RecordLocation location : records.values()) {
+        records.forEach((orderKey, location) -> {
             if (location.group() != null && !groups.containsKey(location.group())) {
                 groups.put(location.group(), groupList.size());
                 groupList.add(location.group());
             }
-        }
+        });
         ByteBuffer payload = ByteBuffer
             .allocate(2 * Integer.BYTES + groupList.size() * INDEX_GROUP_BYTES + count * INDEX_ENTRY_BYTES)
             .putInt(groupList.size());
@@ -200,9 +200,8 @@ final class PalettizedFileFormat {
         if (names != null) {
             putIndexEntry(payload, RecordType.MANAGER_NAMES.getCode(), 0, names, groups);
         }
-        for (Map.Entry<Long, RecordLocation> record : records.entrySet()) {
-            putIndexEntry(payload, getTypeCode(record.getKey()), toKey(record.getKey()), record.getValue(), groups);
-        }
+        records.forEach(
+            (orderKey, location) -> putIndexEntry(payload, getTypeCode(orderKey), toKey(orderKey), location, groups));
         return payload.array();
     }
 
@@ -218,9 +217,7 @@ final class PalettizedFileFormat {
                     .asBytes());
     }
 
-    /** Puts each entry into {@code records}, and returns the location of the manager names. */
-    @Nullable
-    static RecordLocation decodeIndex(byte[] payloadBytes, Map<Long, RecordLocation> records) throws IOException {
+    static DecodedIndex decodeIndex(byte[] payloadBytes) throws IOException {
         ByteBuffer payload = ByteBuffer.wrap(payloadBytes);
         List<RecordGroup> groups = new ArrayList<>();
         int groupCount = payload.getInt();
@@ -229,6 +226,7 @@ final class PalettizedFileFormat {
             groups.add(new RecordGroup(start, RECORD_HEADER_BYTES + payload.getInt(), payload.getInt()));
         }
         int count = payload.getInt();
+        RecordIndex records = new RecordIndex(count);
         RecordLocation names = null;
         for (int i = 0; i < count; i++) {
             int typeCode = payload.get() & TYPE_MASK;
@@ -252,6 +250,9 @@ final class PalettizedFileFormat {
                 records.put(toOrderKey(type, key), location);
             }
         }
-        return names;
+        return new DecodedIndex(records, names);
     }
+
+    @Desugar
+    record DecodedIndex(RecordIndex records, @Nullable RecordLocation names) {}
 }
