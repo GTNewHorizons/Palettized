@@ -943,13 +943,13 @@ public final class PalettizedFile implements Closeable {
         return (long) recordCount * RECORD_BYTES;
     }
 
-    /** Returns whether {@link #close} would write to the file. */
+    /** Returns whether {@link #close} would write to the file, or drop the location of a damaged record. */
     public boolean isChanged() {
-        return needsIndex;
+        return needsIndex || !damagedRecords.isEmpty();
     }
 
     public synchronized void closeIfUnchanged() throws IOException {
-        if (!needsIndex) {
+        if (!isChanged()) {
             close();
         }
     }

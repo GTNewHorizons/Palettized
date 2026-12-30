@@ -345,7 +345,8 @@ class PalettizedFileTest {
     }
 
     /**
-     * The next save of the same payload replaces the damaged member. A scan of the damaged file loses only its area.
+     * The next save of the same payload replaces the damaged member, so the file stays open after the read. A scan of
+     * the damaged file loses only its area.
      */
     @ParameterizedTest
     @ValueSource(booleans = { false, true })
@@ -376,6 +377,9 @@ class PalettizedFileTest {
 
         byte[] withoutTrailer;
         try (PalettizedFile palettizedFile = PalettizedFile.open(path, true, INSTALLED)) {
+            assertThrows(IOException.class, () -> readPayloads(palettizedFile, 0, 0));
+            palettizedFile.closeIfUnchanged();
+            assertFalse(palettizedFile.isClosed());
             palettizedFile.write(0, 1, Collections.singletonMap(key, new byte[] { 1 }), replaced -> true);
             palettizedFile.compact(false);
             withoutTrailer = Files.readAllBytes(path);
