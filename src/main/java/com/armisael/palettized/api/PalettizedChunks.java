@@ -13,7 +13,10 @@ import javax.annotation.Nullable;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.world.ChunkCoordIntPair;
 import net.minecraft.world.ChunkPosition;
+import net.minecraftforge.common.util.Constants;
 
+import com.armisael.palettized.Palettized;
+import com.armisael.palettized.biome.ColumnBiomes;
 import com.armisael.palettized.world.ChunkStorage;
 
 /**
@@ -56,6 +59,30 @@ public final class PalettizedChunks {
     public static NBTTagCompound readChunk(File dimensionFolder, int chunkX, int chunkZ) throws IOException {
         return ChunkStorage.of(dimensionFolder)
             .readChunk(chunkX, chunkZ);
+    }
+
+    /**
+     * Returns the 256 biome IDs of a saved chunk. The biome at block x, z in the chunk is at {@code [z << 4 | x]}. A
+     * biome that isn't set yet has the ID 65535.
+     *
+     * @param levelTag the tag {@code Level} of {@link #readChunk} or {@link #readColumn}
+     * @return {@code null} when the tag has no Palettized biomes
+     * @throws IOException if the biomes are damaged
+     */
+    @Nullable
+    public static int[] readBiomes(NBTTagCompound levelTag) throws IOException {
+        if (!levelTag.hasKey(ColumnBiomes.TAG, Constants.NBT.TAG_INT_ARRAY)) {
+            return null;
+        }
+        int[] biomeIds = new int[ColumnBiomes.SIZE];
+        try {
+            ColumnBiomes.readNbt(levelTag)
+                .copyValues(biomeIds);
+        } catch (IllegalArgumentException exception) {
+            Palettized.LOG.debug("api.biomes.damaged reason={}", exception.getMessage());
+            throw new IOException(exception.getMessage(), exception);
+        }
+        return biomeIds;
     }
 
     /** Returns the position of each saved chunk of the dimension. */

@@ -4,8 +4,10 @@ import static com.armisael.palettized.api.TestArrays.readValues;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Random;
@@ -16,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import com.armisael.palettized.api.PalettizedChunks;
 import com.armisael.palettized.api.TestArrays;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 
@@ -40,7 +43,7 @@ class BiomePalettesTest {
 
     /** Vanilla's 0xFF reads as unset, and so does a chunk without a biome tag. */
     @Test
-    void readsTheBiomeTagsOfEndlessIdsAndVanilla() {
+    void readsTheBiomeTagsOfEndlessIdsAndVanilla() throws IOException {
         final int SIZE = ColumnBiomes.SIZE;
         NBTTagCompound endlessIdsTag = new NBTTagCompound();
         byte[] endlessIdsBytes = new byte[2 * SIZE];
@@ -65,6 +68,9 @@ class BiomePalettesTest {
         int[] unset = new int[SIZE];
         Arrays.fill(unset, ColumnBiomes.UNSET);
         assertArrayEquals(unset, withoutTag);
+        assertNull(PalettizedChunks.readBiomes(vanillaTag));
+        ColumnBiomes.convertNbt(vanillaTag);
+        assertArrayEquals(vanilla, PalettizedChunks.readBiomes(vanillaTag));
     }
 
     /**

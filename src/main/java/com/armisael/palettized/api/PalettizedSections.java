@@ -40,9 +40,20 @@ public final class PalettizedSections {
         return readSection(sectionTag, TerrainFormat::readMetadata);
     }
 
+    /**
+     * Returns the blocks and the light of a saved section. {@link #readBlockIds} and {@link #readMetadata} each decode
+     * the whole section, and this method decodes the section once.
+     *
+     * @return {@code null} when the section tag has no Palettized data
+     * @throws IOException if the Palettized data is damaged
+     */
     @Nullable
-    private static int[] readSection(NBTTagCompound sectionTag, Function<NBTTagCompound, int[]> reader)
-        throws IOException {
+    public static SectionData readSectionData(NBTTagCompound sectionTag) throws IOException {
+        return readSection(sectionTag, TerrainFormat::readSectionData);
+    }
+
+    @Nullable
+    private static <T> T readSection(NBTTagCompound sectionTag, Function<NBTTagCompound, T> reader) throws IOException {
         if (!TerrainFormat.hasTerrain(sectionTag)) {
             return null;
         }

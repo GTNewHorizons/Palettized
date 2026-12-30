@@ -20,6 +20,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import com.armisael.palettized.api.PalettizedSections;
+import com.armisael.palettized.api.SectionData;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 
 /** Checks that {@link TerrainFormat} reads back the blocks and the light of a section. */
@@ -142,9 +143,11 @@ class TerrainFormatTest {
         section.setByteArray(TerrainFormat.TAG, terrain);
         assertArrayEquals(blockIds, PalettizedSections.readBlockIds(section));
         assertArrayEquals(metadata, PalettizedSections.readMetadata(section));
-        Terrain<?> read = TerrainFormat.decode(terrain, new LocalStates(), null);
-        assertArrayEquals(blockLight, read.blockLight());
-        assertArrayEquals(SectionLight.getFilledBytes(9), read.skyLight());
+        SectionData read = PalettizedSections.readSectionData(section);
+        assertArrayEquals(blockIds, read.getBlockIds());
+        assertArrayEquals(metadata, read.getMetadata());
+        assertArrayEquals(blockLight, read.getBlockLight());
+        assertArrayEquals(SectionLight.getFilledBytes(9), read.getSkyLight());
         TerrainFormat.removeTags(older);
         older.removeTag("Y");
         assertTrue(older.hasNoTags());

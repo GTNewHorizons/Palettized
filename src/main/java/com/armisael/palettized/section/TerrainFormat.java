@@ -12,6 +12,7 @@ import javax.annotation.Nullable;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraftforge.common.util.Constants;
 
+import com.armisael.palettized.api.SectionData;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArrayCodec;
 
@@ -152,13 +153,35 @@ public final class TerrainFormat {
         return readStateParts(sectionTag, LocalStates::getMetadata);
     }
 
+    /** @throws IllegalArgumentException if the terrain is damaged */
+    public static SectionData readSectionData(NBTTagCompound sectionTag) {
+        LocalStates states = createStates();
+        Terrain<?> terrain = decode(sectionTag.getByteArray(TAG), states, null);
+        int[] values = new int[IPalettizedSection.SIZE];
+        terrain.states()
+            .copyValues(values);
+        byte[] skyLight = terrain.skyLight();
+        return new SectionData(
+            readParts(states, values, LocalStates::getBlockId),
+            readParts(states, values, LocalStates::getMetadata),
+            // sections share the array of a one-value layer. Copy the array, so a caller can change it
+            terrain.blockLight()
+                .clone(),
+            skyLight != null ? skyLight.clone() : null);
+    }
+
     private static int[] readStateParts(NBTTagCompound sectionTag, StatePart part) {
         LocalStates states = createStates();
-        int[] parts = new int[IPalettizedSection.SIZE];
+        int[] values = new int[IPalettizedSection.SIZE];
         decode(sectionTag.getByteArray(TAG), states, null).states()
-            .copyValues(parts);
+            .copyValues(values);
+        return readParts(states, values, part);
+    }
+
+    private static int[] readParts(LocalStates states, int[] values, StatePart part) {
+        int[] parts = new int[values.length];
         for (int i = 0; i < parts.length; i++) {
-            parts[i] = part.get(states, parts[i]);
+            parts[i] = part.get(states, values[i]);
         }
         return parts;
     }
