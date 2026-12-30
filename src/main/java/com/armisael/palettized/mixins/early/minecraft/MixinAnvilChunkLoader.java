@@ -8,6 +8,7 @@ import net.minecraft.world.ChunkCoordIntPair;
 import net.minecraft.world.World;
 import net.minecraft.world.chunk.storage.AnvilChunkLoader;
 
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -33,12 +34,14 @@ public abstract class MixinAnvilChunkLoader {
     @Shadow(remap = false)
     protected abstract Object[] checkedReadChunkFromNBT__Async(World world, int x, int z, NBTTagCompound chunkTag);
 
+    // Thermos calls another overload of `RegionFileCache.createOrLoadRegionFile()`. Inject at the field read
     @Inject(
         method = "chunkExists",
         remap = false,
         at = @At(
-            value = "INVOKE",
-            target = "Lnet/minecraft/world/chunk/storage/RegionFileCache;createOrLoadRegionFile(Ljava/io/File;II)Lnet/minecraft/world/chunk/storage/RegionFile;",
+            value = "FIELD",
+            target = "Lnet/minecraft/world/chunk/storage/AnvilChunkLoader;chunkSaveLocation:Ljava/io/File;",
+            opcode = Opcodes.GETFIELD,
             remap = true),
         cancellable = true)
     private void palettized$findChunk(World world, int x, int z, CallbackInfoReturnable<Boolean> cir) {
