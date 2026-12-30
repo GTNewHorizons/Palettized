@@ -593,6 +593,43 @@ public final class PalettizedFolder {
         });
     }
 
+    /**
+     * Copies the records of the given chunks from one file of the folder. A chunk without a record in the file is
+     * skipped.
+     *
+     * @param target a file that doesn't exist or is empty
+     * @return the number of chunks with a record in the file
+     * @throws IOException if a file can't be read or written, or a record of a given chunk is damaged
+     */
+    public int copyChunks(FilePosition position, Collection<ChunkCoordIntPair> chunks, Path target) throws IOException {
+        int copiedChunks = 0;
+        try (PalettizedFile copy = PalettizedFile.open(target, !position.isRegion(), installedManagers)) {
+            for (ChunkCoordIntPair chunk : chunks) {
+                if (!position.isFileOf(chunk.chunkXPos, chunk.chunkZPos)) {
+                    continue;
+                }
+                int x = chunk.chunkXPos & IN_FILE_MASK;
+                int z = chunk.chunkZPos & IN_FILE_MASK;
+                List<StoredRecord> records = runOnFile(
+                    position,
+                    false,
+                    Collections.emptyList(),
+                    file -> file.read(x, z));
+                if (records.isEmpty()) {
+                    continue;
+                }
+                Map<RecordKey, byte[]> payloads = new LinkedHashMap<>();
+                for (StoredRecord record : records) {
+                    payloads.put(record.key(), record.decompress());
+                }
+                copy.write(x, z, payloads, key -> true);
+                copiedChunks++;
+            }
+            copy.compact(false);
+        }
+        return copiedChunks;
+    }
+
     private List<FilePosition> listFiles() throws IOException {
         if (!Files.isDirectory(folder)) {
             return Collections.emptyList();
@@ -747,6 +784,10 @@ public final class PalettizedFolder {
             return region.matches()
                 ? new FilePosition(true, Integer.parseInt(region.group(1)), 0, Integer.parseInt(region.group(2)))
                 : null;
+        }
+
+        boolean isFileOf(int chunkX, int chunkZ) {
+            return chunkX >> PalettizedFileFormat.SIDE_BITS == x && chunkZ >> PalettizedFileFormat.SIDE_BITS == z;
         }
 
         public String toFileName() {

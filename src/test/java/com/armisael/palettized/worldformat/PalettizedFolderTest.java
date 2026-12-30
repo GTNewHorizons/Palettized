@@ -38,6 +38,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.armisael.palettized.config.WorldFormatConfig;
 import com.armisael.palettized.worldformat.PalettizedFolder.FilePosition;
+import com.google.common.primitives.Bytes;
 
 /**
  * Checks that {@link PalettizedFolder} finds each chunk's files, and reads chunks back after it closed or compacted a
@@ -145,6 +146,77 @@ class PalettizedFolderTest {
                 .decompress());
         palettizedFolder.close();
         separate.close();
+    }
+
+    /** A copy of a region file or a zone file has the selected chunks of that file. The source file doesn't change. */
+    @Test
+    void copyHasOnlyTheSelectedChunks() throws IOException {
+        final int GENERATED_CHUNKS = 200;
+        final int RANGE = 64;
+        FilePosition region = FilePosition.ofRegion(-1, 0);
+        ChunkCoordIntPair unsaved = new ChunkCoordIntPair(-5, 5);
+        // two corners of the file, and a chunk of the next file
+        Set<ChunkCoordIntPair> selected = new LinkedHashSet<>(
+            Arrays.asList(new ChunkCoordIntPair(-1, 0), new ChunkCoordIntPair(-32, 31), new ChunkCoordIntPair(0, 0)));
+        Set<ChunkCoordIntPair> saved = new LinkedHashSet<>(selected);
+        Random random = new Random(1);
+        for (int i = 0; i < GENERATED_CHUNKS; i++) {
+            ChunkCoordIntPair chunk = new ChunkCoordIntPair(
+                random.nextInt(RANGE) - RANGE / 2,
+                random.nextInt(RANGE) - RANGE / 2);
+            saved.add(chunk);
+            if (random.nextBoolean()) {
+                selected.add(chunk);
+            }
+        }
+        saved.remove(unsaved);
+        selected.add(unsaved);
+        for (ChunkCoordIntPair chunk : saved) {
+            Map<RecordKey, byte[]> payloads = new HashMap<>();
+            for (RecordKey key : Arrays
+                .asList(RecordKey.COLUMN, RecordKey.createTerrain(3), RecordKey.createSectionTags(3))) {
+                byte[] payload = new byte[8];
+                random.nextBytes(payload);
+                payloads.put(key, payload);
+            }
+            palettizedFolder.write(chunk.chunkXPos, chunk.chunkZPos, payloads, key -> true);
+        }
+        Set<ChunkCoordIntPair> expected = selected.stream()
+            .filter(chunk -> saved.contains(chunk) && region.isFileOf(chunk.chunkXPos, chunk.chunkZPos))
+            .collect(Collectors.toSet());
+
+        Path copyPath = Files.createDirectory(folder.resolve("copy"));
+        for (FilePosition position : Arrays.asList(region, FilePosition.ofZone(-1, 0, 0))) {
+            Path source = folderPath.resolve(position.toFileName());
+            byte[] sourceBytes = Files.readAllBytes(source);
+            // the target can be an empty file
+            Path target = Files.createFile(copyPath.resolve(position.toFileName()));
+            assertEquals(expected.size(), palettizedFolder.copyChunks(position, selected, target));
+            assertArrayEquals(sourceBytes, Files.readAllBytes(source));
+        }
+
+        PalettizedFolder copy = new PalettizedFolder(copyPath, Collections.emptySet());
+        assertEquals(expected, new HashSet<>(copy.listChunks()));
+        assertEquals(
+            expected,
+            copy.listSections()
+                .stream()
+                .map(section -> new ChunkCoordIntPair(section.chunkPosX, section.chunkPosZ))
+                .collect(Collectors.toSet()));
+        for (ChunkCoordIntPair chunk : expected) {
+            assertEquals(readPayloads(palettizedFolder, chunk), readPayloads(copy, chunk));
+        }
+        palettizedFolder.close();
+        copy.close();
+    }
+
+    private static Map<RecordKey, List<Byte>> readPayloads(PalettizedFolder source, ChunkCoordIntPair chunk)
+        throws IOException {
+        Map<RecordKey, List<Byte>> payloads = new HashMap<>();
+        for (StoredRecord record : source.read(chunk.chunkXPos, chunk.chunkZPos)) {
+            payloads.put(record.key(), Bytes.asList(record.decompress()));
+        }
+        return payloads;
     }
 
     /** A read of many sections returns the records of each saved section under the position of the section. */

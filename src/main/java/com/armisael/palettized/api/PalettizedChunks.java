@@ -169,6 +169,23 @@ public final class PalettizedChunks {
     }
 
     /**
+     * Copies the given chunks of a region file or a zone file to a new file. Suspend world saves until the region file
+     * and its zone files are copied, or the copies can be from different saves.
+     *
+     * @param source a file in the {@code region} folder of a dimension
+     * @param target a file that doesn't exist or is empty
+     * @return the number of chunks that the copy has
+     * @throws IOException              if a file can't be read or written, or a given chunk is damaged
+     * @throws IllegalArgumentException if {@code source} doesn't have the name of a region file or a zone file
+     */
+    public static int copyChunks(File source, Collection<ChunkCoordIntPair> chunks, File target) throws IOException {
+        File regionFolder = source.getAbsoluteFile()
+            .getParentFile();
+        return ChunkStorage.of(regionFolder.getParentFile())
+            .copyChunks(source.getName(), chunks, target);
+    }
+
+    /**
      * Forces the columns and the sections that were written before this call to disk, and waits until that is done.
      * Palettized also does this without a wait when a save of the world ends, so only a mod that needs the wait calls
      * this method.

@@ -28,6 +28,7 @@ import net.minecraft.world.storage.ThreadedFileIOBase;
 import com.armisael.palettized.Palettized;
 import com.armisael.palettized.worldformat.DamagedRecordException;
 import com.armisael.palettized.worldformat.PalettizedFolder;
+import com.armisael.palettized.worldformat.PalettizedFolder.FilePosition;
 import com.armisael.palettized.worldformat.RecordKey;
 import com.armisael.palettized.worldformat.StoredRecord;
 import com.falsepattern.chunk.api.DataRegistry;
@@ -359,6 +360,16 @@ public final class ChunkStorage {
     /** Returns the position of each saved section. */
     public List<ChunkPosition> listSections() throws IOException {
         return palettizedFolder.listSections();
+    }
+
+    /** @throws IllegalArgumentException if {@code fileName} isn't the name of a region file or a zone file */
+    public int copyChunks(String fileName, Collection<ChunkCoordIntPair> chunks, File target) throws IOException {
+        FilePosition position = FilePosition.parse(fileName);
+        if (position == null) {
+            throw new IllegalArgumentException(
+                "File name " + fileName + " (expected a name such as r.0.-1.palettized or z.0.0.-1.palettized)");
+        }
+        return palettizedFolder.copyChunks(position, chunks, target.toPath());
     }
 
     /** Forces each finished write to disk, and waits until that is done. */
