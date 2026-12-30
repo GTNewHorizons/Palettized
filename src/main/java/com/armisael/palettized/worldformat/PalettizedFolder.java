@@ -14,7 +14,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.SortedMap;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
@@ -36,7 +41,8 @@ import com.github.bsideup.jabel.Desugar;
  * columns, and a zone file {@code z.<x>.<y>.<z>.palettized} has the records of sections. The sections of a chunk are in
  * the zone at height 0, and a zone at another height has the sections of a taller world. A chunk is saved when its
  * region file has the {@link RecordKey#COLUMN} record. A file is opened on its first use. {@link #finishSave} closes a
- * file that isn't used for {@link #MAX_IDLE_SAVES} saves, and {@link #close} closes every file.
+ * file that isn't used for {@link #MAX_IDLE_SAVES} saves, {@link #limitOpenFiles} closes unchanged files, and
+ * {@link #close} closes every file.
  *
  * <p>
  * Any thread may call these methods. Chunk coordinates are those of the world.
@@ -45,6 +51,11 @@ public final class PalettizedFolder {
 
     private static final int MAX_IDLE_SAVES = 2;
     private static final int IN_FILE_MASK = PalettizedFileFormat.COLUMNS_PER_SIDE - 1;
+
+    // the folders of all dimensions share one limit
+    private static final Set<OpenFile> OPEN_FILES = ConcurrentHashMap.newKeySet();
+    private static final AtomicLong USES = new AtomicLong();
+    private static final Lock LIMIT_LOCK = new ReentrantLock();
 
     private final Path folder;
     private final Set<String> installedManagers;
@@ -346,9 +357,18 @@ public final class PalettizedFolder {
     }
 
     @Nullable
-    private synchronized PalettizedFile openFile(FilePosition position, boolean create) throws IOException {
-        OpenFile open = files.get(position);
-        if (open == null || open.file.isClosed()) {
+    private PalettizedFile openFile(FilePosition position, boolean create) throws IOException {
+        PalettizedFile file;
+        synchronized (this) {
+            OpenFile open = files.get(position);
+            if (open != null) {
+                if (!open.file.isClosed()) {
+                    open.use(saves);
+                    return open.file;
+                }
+                // a compaction that can't open the file again leaves the file closed
+                removeFile(open);
+            }
             Path path = folder.resolve(position.toFileName());
             if (create) {
                 Files.createDirectories(folder);
@@ -359,11 +379,66 @@ public final class PalettizedFolder {
                 missingFiles.add(position);
                 return null;
             }
-            open = new OpenFile(PalettizedFile.open(path, !position.isRegion(), installedManagers));
-            files.put(position, open);
+            file = PalettizedFile.open(path, !position.isRegion(), installedManagers);
+            OpenFile opened = new OpenFile(this, file);
+            opened.use(saves);
+            files.put(position, opened);
+            OPEN_FILES.add(opened);
         }
-        open.lastUsedSave = saves;
-        return open.file;
+        // closing a file waits for the lock of the file. Release the lock of the folder first
+        limitOpenFiles();
+        return file;
+    }
+
+    /**
+     * Closes the unchanged files used longest ago when the open files of all folders need too much memory. Changed
+     * files stay open, because closing a changed file writes the index and waits for the disk.
+     */
+    private static void limitOpenFiles() {
+        final long MAX_BYTES = 1 << 25;
+        // threads that read different files can close each other's files. Keep the files used last open
+        final int MIN_UNCHANGED_FILES = 64;
+        // this thread can hold the lock of a file that the other thread closes. Don't wait for the other thread
+        if (!LIMIT_LOCK.tryLock()) {
+            return;
+        }
+        try {
+            long bytes = 0;
+            SortedMap<Long, OpenFile> unchangedByLastUse = new TreeMap<>();
+            for (OpenFile opened : OPEN_FILES) {
+                bytes += opened.getBytes();
+                if (!opened.file.isChanged()) {
+                    unchangedByLastUse.put(opened.lastUse, opened);
+                }
+            }
+
+            int closable = unchangedByLastUse.size() - MIN_UNCHANGED_FILES;
+            for (OpenFile opened : unchangedByLastUse.values()) {
+                if (bytes <= MAX_BYTES || closable <= 0) {
+                    break;
+                }
+                closable--;
+                // read() opens the zone file of a chunk during the read of the region file. Keep the region file open
+                if (Thread.holdsLock(opened.file)) {
+                    continue;
+                }
+                opened.folder.run(opened, "close", PalettizedFile::closeIfUnchanged);
+                if (opened.file.isClosed()) {
+                    opened.folder.removeFile(opened);
+                    bytes -= opened.getBytes();
+                }
+            }
+        } finally {
+            LIMIT_LOCK.unlock();
+        }
+    }
+
+    private void removeFile(OpenFile opened) {
+        OPEN_FILES.remove(opened);
+        synchronized (this) {
+            files.values()
+                .remove(opened);
+        }
     }
 
     public void keepDamagedCopy(int sectionX, int sectionY, int sectionZ, RecordKey key) throws IOException {
@@ -468,10 +543,7 @@ public final class PalettizedFolder {
 
     private void closeFile(OpenFile opened) {
         run(opened, "close", PalettizedFile::close);
-        synchronized (this) {
-            files.values()
-                .remove(opened);
-        }
+        removeFile(opened);
     }
 
     private void run(OpenFile opened, String operation, FileOperation action) {
@@ -592,12 +664,26 @@ public final class PalettizedFolder {
     /** An open file with the number of finished saves at its last use and its last compaction. */
     private static final class OpenFile {
 
+        final PalettizedFolder folder;
         final PalettizedFile file;
+        volatile long lastUse;
         volatile int lastUsedSave;
         volatile int lastCompactedSave = -1;
 
-        OpenFile(PalettizedFile file) {
+        OpenFile(PalettizedFolder folder, PalettizedFile file) {
+            this.folder = folder;
             this.file = file;
+        }
+
+        void use(int save) {
+            lastUse = USES.incrementAndGet();
+            lastUsedSave = save;
+        }
+
+        long getBytes() {
+            // operating systems limit the open files of a process. Count a small file as more than its index
+            final int MIN_BYTES = 1 << 16;
+            return Math.max(MIN_BYTES, file.getIndexBytes());
         }
     }
 

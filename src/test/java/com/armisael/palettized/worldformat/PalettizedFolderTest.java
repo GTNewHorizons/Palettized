@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -302,6 +303,55 @@ class PalettizedFolderTest {
         assertArrayEquals(live, read(CHUNKS[0]));
         assertArrayEquals(new byte[] { 2 }, read(neighbor));
         palettizedFolder.close();
+    }
+
+    /**
+     * Reads of many files on several threads close the unchanged files used longest ago. A changed file stays open.
+     */
+    @Test
+    void readsOfManyFilesCloseUnchangedFiles() throws Exception {
+        final int REGIONS = 400;
+        final int THREADS = 4;
+        final int MAX_OPEN_FILES = 512;
+        for (int region = 0; region < REGIONS; region++) {
+            saveNumber(new int[] { region * PalettizedFileFormat.COLUMNS_PER_SIDE, 0 }, region);
+        }
+        assertEquals(2 * REGIONS, listOpenFiles().size());
+        palettizedFolder.close();
+
+        saveNumber(CHUNKS[0], REGIONS);
+        ExecutorService threads = Executors.newFixedThreadPool(THREADS);
+        List<Future<?>> tasks = new ArrayList<>();
+        for (int thread = 0; thread < THREADS; thread++) {
+            tasks.add(threads.submit(() -> {
+                for (int region = 1; region < REGIONS; region++) {
+                    assertEquals(region, readNumber(new int[] { region * PalettizedFileFormat.COLUMNS_PER_SIDE, 0 }));
+                }
+                return null;
+            }));
+        }
+        threads.shutdown();
+        for (Future<?> task : tasks) {
+            task.get();
+        }
+
+        // threads can open files while another thread closes files. The next open closes the files over the limit
+        assertFalse(listOpenFiles().contains(FilePosition.ofRegion(PalettizedFileFormat.COLUMNS_PER_SIDE, 0)));
+        assertEquals(1, readNumber(new int[] { PalettizedFileFormat.COLUMNS_PER_SIDE, 0 }));
+        Set<FilePosition> open = listOpenFiles();
+        assertTrue(open.size() <= MAX_OPEN_FILES, open.size() + " open files");
+        assertTrue(open.contains(FilePosition.ofRegion(0, 0)));
+        assertTrue(open.contains(FilePosition.ofZone(0, 0, 0)));
+        assertEquals(REGIONS, readNumber(CHUNKS[0]));
+        palettizedFolder.close();
+        assertTrue(listOpenFiles().isEmpty());
+    }
+
+    @SuppressWarnings("unchecked")
+    private Set<FilePosition> listOpenFiles() throws ReflectiveOperationException {
+        Field files = PalettizedFolder.class.getDeclaredField("files");
+        files.setAccessible(true);
+        return ((Map<FilePosition, ?>) files.get(palettizedFolder)).keySet();
     }
 
     /**

@@ -82,7 +82,7 @@ public final class PalettizedFile implements Closeable {
     private long uninstalledBytes;
     // the index batch and the trailer at the end of the file. The next write makes them dead
     private long closingBytes;
-    private boolean needsIndex;
+    private volatile boolean needsIndex;
     private boolean needsFlush;
     private boolean hasNewRecords;
     private long newRecordsStart;
@@ -94,6 +94,8 @@ public final class PalettizedFile implements Closeable {
     // the locations of damaged records. readOrMarkDamaged() adds a location without the lock of the file
     private final Set<RecordLocation> damagedRecords = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
+    // the number of records in `index`, for a read without the lock
+    private volatile int recordCount;
 
     private PalettizedFile(Path path, boolean hasSections, Set<String> installedManagers) throws IOException {
         this.path = path;
@@ -230,6 +232,7 @@ public final class PalettizedFile implements Closeable {
         }
         liveBytes += getSize(namesLocation);
         newRecordsStart = end;
+        recordCount = index.size();
     }
 
     private void writeHeader() throws IOException {
@@ -881,6 +884,7 @@ public final class PalettizedFile implements Closeable {
             deadBytes += record.getValue()
                 .size();
         }
+        recordCount = index.size();
     }
 
     private void replaceLive(@Nullable RecordLocation previous, int size) {
@@ -932,6 +936,24 @@ public final class PalettizedFile implements Closeable {
 
     public boolean isClosed() {
         return closed;
+    }
+
+    /** Returns the approximate heap size of the index. */
+    public long getIndexBytes() {
+        // the heap size of one entry of `index`, measured on a converted world
+        final int RECORD_BYTES = 145;
+        return (long) recordCount * RECORD_BYTES;
+    }
+
+    /** Returns whether {@link #close} would write to the file. */
+    public boolean isChanged() {
+        return needsIndex;
+    }
+
+    public synchronized void closeIfUnchanged() throws IOException {
+        if (!needsIndex) {
+            close();
+        }
     }
 
     /**
@@ -1112,6 +1134,7 @@ public final class PalettizedFile implements Closeable {
         uninstalledBytes = 0;
         closingBytes = closingLength;
         needsIndex = closingLength == 0;
+        recordCount = index.size();
     }
 
     /** Appends the index and a trailer when the file changed, and forces the file to disk. */
