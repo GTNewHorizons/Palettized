@@ -28,16 +28,13 @@ import com.gtnewhorizon.gtnhlib.api.blockstate.BlockStates;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 
 /**
- * Stores the blocks and metadata of a section in one palette of states in place of EndlessIDs' arrays. The priority
- * puts this mixin after EndlessIDs' mixin of the class, so these methods replace the methods of the same name that
- * EndlessIDs adds.
+ * Stores the blocks and metadata of a section in one palette of states. The priority makes these methods replace the
+ * ones that EndlessIDs' mixin adds.
  */
 @Mixin(value = ExtendedBlockStorage.class, priority = 2000)
 public abstract class MixinExtendedBlockStorage implements IPalettizedSection, SubChunkBlockHook {
 
-    // set() returns a copy for a value that a one-value array doesn't have, so a one-value array doesn't change. New
-    // sections and sections of only air share this array until a set() of another state or a load replaces the
-    // section's array
+    // safe to share between sections, because set() on a one-value array returns a new array for another value
     @Unique
     private static final PalettizedArray<BlockState> palettized$AIR = new PalettizedArray<>(
         SIZE,
@@ -57,18 +54,16 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
     @Shadow
     private NibbleArray skylightArray;
 
-    // PalettizedArray fills the words of a new array after the array's final fields freeze. The volatile store
-    // publishes the words to other threads
+    // volatile, because PalettizedArray fills its words after its final fields freeze
     @Unique
     private volatile PalettizedArray<BlockState> palettized$states;
-    // true after a change to detect which chunks to try narrowing
     @Unique
-    private boolean palettized$changed;
-    // true while a save can read the array of the states. The next write replaces the array with a copy first
+    private boolean palettized$statesChanged;
+    // shared: a save can be reading the array, so the next write copies it first
     @Unique
     private boolean palettized$statesShared;
-    // each light layer is an array, or one value while the array is null. A reader reads the array first, and a
-    // narrowing stores the value before it drops the array
+    // each light layer is an array, or one value while the array is null. For readers on other threads, read the array
+    // first, and store the value before the array is dropped
     @Unique
     private volatile NibbleArray palettized$blockLightArray;
     @Unique
@@ -77,13 +72,11 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
     private volatile NibbleArray palettized$skyLightArray;
     @Unique
     private volatile int palettized$skyLight;
-    // true while a save can read the array of the layer
     @Unique
     private boolean palettized$blockLightShared;
     @Unique
     private boolean palettized$skyLightShared;
-    // true while other code can have the array of the layer. A write of that code can't replace the array with a copy
-    // first, so a save gets a copy
+    // exposed: other code can have the array and write to it at any time, so a save gets a copy
     @Unique
     private boolean palettized$blockLightExposed;
     @Unique
@@ -94,7 +87,6 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
         palettized$states = palettized$AIR;
         blockLSBArray = null;
         blockMetadataArray = null;
-        // vanilla's new arrays are all 0, and a section of a world without sky has no sky array
         palettized$skyLight = skylightArray != null ? 0 : SectionLight.NO_SKY;
         blocklightArray = null;
         skylightArray = null;
@@ -108,7 +100,7 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
     @Override
     public Terrain<BlockState> palettized$takeSnapshot() {
         palettized$narrowStates();
-        palettized$narrowLight();
+        palettized$collapseLight();
         palettized$statesShared = palettized$states != palettized$AIR;
         byte[] blockLight = palettized$getLightBytes(LightLayer.BLOCK);
         if (palettized$blockLightExposed) {
@@ -125,9 +117,8 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
         return new Terrain<>(palettized$states, blockLight, skyLight);
     }
 
-    // drops the array of each light layer whose entries all have one value
     @Unique
-    private void palettized$narrowLight() {
+    private void palettized$collapseLight() {
         NibbleArray blockLightArray = palettized$blockLightArray;
         int blockLight = blockLightArray != null ? SectionLight.findSingleValue(blockLightArray.data) : -1;
         if (blockLight >= 0) {
@@ -156,7 +147,6 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
         palettized$skyLightExposed = false;
     }
 
-    /** Returns the array of the block light for a write. */
     @Unique
     private NibbleArray palettized$prepareBlockLightArray() {
         NibbleArray array = palettized$blockLightArray;
@@ -170,7 +160,7 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
         return array;
     }
 
-    /** Returns the array of the skylight for a write, or null in a section of a world without sky. */
+    /** Returns null in a section of a world without sky. */
     @Unique
     @Nullable
     private NibbleArray palettized$prepareSkyLightArray() {
@@ -244,7 +234,7 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
     /**
      * @author Palettized
      * @reason A light layer of one value doesn't have an array. Mods write into the array, so the array stays the
-     *         layer's storage until a narrowing
+     *         layer's storage until a snapshot finds a section of all one value
      */
     @Overwrite
     public NibbleArray getBlocklightArray() {
@@ -330,7 +320,7 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
     public void palettized$setStates(PalettizedArray<BlockState> states) {
         palettized$states = states;
         palettized$statesShared = false;
-        palettized$changed = false;
+        palettized$statesChanged = false;
         palettized$recountBlocks();
     }
 
@@ -343,16 +333,14 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
         }
         if (blockRefCount == 0) {
             PalettizedArray<BlockState> narrowed = palettized$states.narrow();
-            // the state of an unregistered block ID counts as air
+            // the state of an unregistered block ID counts as air too, and must be kept
             boolean isOnlyAir = narrowed.getPaletteSize() == 1 && narrowed.getPaletteObject(0) == StateStorage.AIR;
             palettized$states = isOnlyAir ? palettized$AIR : narrowed;
         }
     }
 
-    // only the entries of states that are air or tick randomly are counted. When more than `MAX_SINGLE_STATE_PASSES` of
-    // the section's states are air or tick randomly, one pass over every entry counts all states at once. Otherwise
-    // each such state gets its own pass over the words. A damaged save can have an entry with an index past the
-    // palette. Such an entry reads as air and counts as a block
+    // counting one state is fast, but takes a pass of its own. For more than a few states, one slower pass that counts
+    // them all is faster. In a damaged save, an entry with an index past the palette reads as air but counts as a block
     @Unique
     private void palettized$countBlocksByPalette() {
         final int MAX_SINGLE_STATE_PASSES = 2;
@@ -405,13 +393,12 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
         tickRefCount = tickingBlocks;
     }
 
-    // drops the states that no block has, and stores the indices in the fewest bits
     @Unique
     private void palettized$narrowStates() {
-        if (!palettized$changed) {
+        if (!palettized$statesChanged) {
             return;
         }
-        palettized$changed = false;
+        palettized$statesChanged = false;
         PalettizedArray<BlockState> narrowed = palettized$states.narrow();
         if (narrowed != palettized$states) {
             palettized$states = narrowed;
@@ -419,10 +406,9 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
         }
     }
 
-    // vanilla's method counts the blocks after a load reads the arrays. `palettized$setStates()` counts the blocks of
-    // new states, and the setters of a block update the counts
+    // vanilla recounts from its arrays here. The counts are already right
     @Inject(method = "removeInvalidBlocks", at = @At("HEAD"), cancellable = true)
-    private void palettized$keepCounts(CallbackInfo ci) {
+    private void palettized$skipRecount(CallbackInfo ci) {
         ci.cancel();
     }
 
@@ -446,7 +432,7 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
     }
 
     /**
-     * Keeps the metadata of the entry, and updates the block counts.
+     * Sets the block, and keeps the metadata.
      *
      * @author Palettized
      * @reason The state palette replaces EndlessIDs' arrays
@@ -475,9 +461,8 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
         palettized$replaceState(index, palettized$getState(index), state);
     }
 
-    // vanilla's Chunk constructor passes metadata bytes as ints, so a byte of 128 or more arrives negative. Vanilla's
-    // NibbleArray keeps the low 4 bits of a negative value, and EndlessIDs does too in a section without its wider
-    // metadata arrays
+    // vanilla's Chunk constructor passes signed bytes, so 128 or more arrives negative. Keep the low 4 bits of those,
+    // as vanilla does
     @Unique
     private static int palettized$maskMetadata(int metadata) {
         final int NIBBLE_MASK = 0xF;
@@ -517,7 +502,7 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
             }
         }
         palettized$putState(index, newState);
-        // a wrong `blockRefCount` would replace the section's blocks with air. A recount checks a count of 0 first
+        // a section with a count of 0 is dropped as air. Recount in case `blockRefCount` was wrong
         if (oldBlock != Blocks.air && blockRefCount == 0) {
             palettized$recountBlocks();
         }
@@ -525,7 +510,7 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
 
     @Unique
     private void palettized$putState(int index, BlockState state) {
-        palettized$changed = true;
+        palettized$statesChanged = true;
         if (palettized$statesShared) {
             palettized$states = palettized$states.copy();
             palettized$statesShared = false;
@@ -559,9 +544,6 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
             palettized$putState(index, oldState.withMetadata(newMetadata));
         }
     }
-
-    // other mods call EndlessIDs' block access. `removeInvalidBlocks()` doesn't recount, so `eid$setID()` updates the
-    // block counts
 
     @Override
     public int eid$getID(int x, int y, int z) {
@@ -598,7 +580,7 @@ public abstract class MixinExtendedBlockStorage implements IPalettizedSection, S
         return EndlessIdsFormat.METADATA.computeFlag(palettized$states);
     }
 
-    // EndlessIDs' arrays, as copies. A write to a copy doesn't reach the palette
+    // copies, so a write to one doesn't reach the palette
 
     @Override
     public byte[] eid$getB1() {

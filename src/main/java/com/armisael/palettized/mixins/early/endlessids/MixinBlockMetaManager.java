@@ -12,11 +12,7 @@ import org.spongepowered.asm.mixin.Overwrite;
 import com.armisael.palettized.section.EndlessIdsFormat;
 import com.falsepattern.endlessids.managers.BlockMetaManager;
 
-/**
- * Reads and writes the metadata of a section's state palette in EndlessIDs' format for code that calls EndlessIDs'
- * manager itself. ChunkAPI doesn't call the manager with Palettized loaded, but HydroEnergy creates the manager and
- * calls it for its own chunk packets.
- */
+/** ChunkAPI doesn't call this manager with Palettized loaded, but HydroEnergy calls it for its own chunk packets. */
 @Mixin(value = BlockMetaManager.class, remap = false)
 public abstract class MixinBlockMetaManager {
 

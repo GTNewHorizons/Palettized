@@ -46,12 +46,7 @@ final class ChunkRecords {
 
     private ChunkRecords() {}
 
-    /**
-     * Returns the payload of each record of the chunk. A record that would be empty isn't in the map.
-     *
-     * @param managers the names of the installed ChunkAPI managers
-     * @throws IOException if a section is outside the world
-     */
+    /** Returns the payload of each record of the chunk. Empty records are left out. */
     static Map<RecordKey, byte[]> split(NBTTagCompound chunkTag, Set<String> managers) throws IOException {
         NBTTagCompound level = chunkTag.getCompoundTag(LEVEL);
         NBTTagCompound[] contents = new NBTTagCompound[SECTIONS];
@@ -74,7 +69,6 @@ final class ChunkRecords {
         return payloads;
     }
 
-    /** @throws IOException if the section is outside the world */
     static int readSectionY(NBTTagCompound sectionTag) throws IOException {
         int y = sectionTag.getByte(SECTION_Y);
         if (y < 0 || y >= SECTIONS) {
@@ -83,12 +77,7 @@ final class ChunkRecords {
         return y;
     }
 
-    /**
-     * Returns the payload of each record of the whole column. {@code Level.Sections} and the lists that
-     * {@link #splitSection} reads aren't in a record.
-     *
-     * @param managers the names of the installed ChunkAPI managers
-     */
+    /** Leaves out {@code Level.Sections} and the lists that {@link #splitSection} reads. */
     static Map<RecordKey, byte[]> splitColumn(NBTTagCompound columnTag, Set<String> managers) throws IOException {
         NBTTagCompound column = copyTags(columnTag);
         NBTTagCompound level = copyTags(columnTag.getCompoundTag(LEVEL));
@@ -112,12 +101,9 @@ final class ChunkRecords {
     }
 
     /**
-     * Returns the payload of each record of one section. A record that would be empty isn't in the map.
-     *
      * @param sectionY   the section's y in its zone
-     * @param sectionTag a tag as in {@code Level.Sections}, which can also have the entities, the tile entities and the
-     *                   tile ticks of the section as {@code Level} has those of a chunk. The terrain is read from the
-     *                   byte array {@link TerrainFormat#TAG}
+     * @param sectionTag a tag as in {@code Level.Sections}, which can also have the entities, tile entities and tile
+     *                   ticks of the section
      */
     static Map<RecordKey, byte[]> splitSection(int sectionY, NBTTagCompound sectionTag, Set<String> managers)
         throws IOException {
@@ -162,7 +148,7 @@ final class ChunkRecords {
         }
     }
 
-    /** Returns a compound that has the same tags. A change to the compound doesn't reach {@code tag}. */
+    // shallow, unlike `NBTTagCompound.copy()`
     private static NBTTagCompound copyTags(NBTTagCompound tag) {
         NBTTagCompound copy = new NBTTagCompound();
         for (String key : getKeys(tag)) {
@@ -235,7 +221,7 @@ final class ChunkRecords {
         return bytes.toByteArray();
     }
 
-    /** Returns the NBT of the chunk from its payloads. The payloads have at least {@link RecordKey#COLUMN}. */
+    /** @param payloads has at least {@link RecordKey#COLUMN} */
     static NBTTagCompound merge(int chunkX, int chunkZ, Map<RecordKey, byte[]> payloads) throws IOException {
         NBTTagCompound chunkTag = mergeColumn(payloads);
         NBTTagCompound level = chunkTag.getCompoundTag(LEVEL);
@@ -269,7 +255,7 @@ final class ChunkRecords {
         return chunkTag;
     }
 
-    /** Returns the tag that {@link #splitColumn} read. The payloads have at least {@link RecordKey#COLUMN}. */
+    /** @param payloads has at least {@link RecordKey#COLUMN} */
     static NBTTagCompound mergeColumn(Map<RecordKey, byte[]> payloads) throws IOException {
         NBTTagCompound columnTag = readNbt(payloads.get(RecordKey.COLUMN));
         NBTTagCompound level = columnTag.getCompoundTag(LEVEL);
@@ -284,9 +270,10 @@ final class ChunkRecords {
     }
 
     /**
-     * Returns the tag that {@link #splitSection} read, from the payloads of the section at {@code sectionY} in its
-     * zone. A section without a terrain record doesn't have {@link TerrainFormat#TAG}, and a section without records
-     * has no tags.
+     * A section without a terrain record doesn't have {@link TerrainFormat#TAG}, and a section without records has no
+     * tags.
+     *
+     * @param sectionY the section's y in its zone
      */
     static NBTTagCompound mergeSection(int sectionY, Map<RecordKey, byte[]> payloads) throws IOException {
         byte[] tags = payloads.get(RecordKey.createSectionTags(sectionY));

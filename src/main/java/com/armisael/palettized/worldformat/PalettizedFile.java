@@ -46,15 +46,11 @@ import com.google.common.cache.CacheBuilder;
 import com.google.common.hash.HashCode;
 
 /**
- * A file with the records of 32 by 32 chunk columns. {@link PalettizedFileFormat} has the bytes.
+ * A file with the records of 32 by 32 chunk columns. {@link PalettizedFileFormat} has the bytes. A write appends one
+ * batch, and the index in memory has the newest record of each key.
  *
  * <p>
- * A write appends one batch, and the index in memory has the newest record of each key. {@link #close} appends the
- * index and a trailer. {@link #open} reads the two, or scans the batches of a file that doesn't end in a valid trailer.
- *
- * <p>
- * Any thread may call these methods. The lock is this object. {@link #compact} copies the records into groups without
- * the lock, so reads and writes go on during the copy.
+ * Any thread may call these methods. The lock is this object. Each x and z is the column's position in the file.
  */
 public final class PalettizedFile implements Closeable {
 
@@ -70,7 +66,6 @@ public final class PalettizedFile implements Closeable {
     private final boolean hasSections;
     private final Set<String> installedManagers;
     private RandomAccessFile file;
-    // the next batch starts here
     private long end;
     private RecordIndex index = new RecordIndex(0);
     private List<String> managerNames = new ArrayList<>();
@@ -78,23 +73,23 @@ public final class PalettizedFile implements Closeable {
     private RecordLocation namesLocation;
     private long liveBytes;
     private long deadBytes;
-    // the records of managers that aren't installed. They count as dead
+    // the records of managers that aren't installed
     private long uninstalledBytes;
-    // the index batch and the trailer at the end of the file. The next write makes them dead
+    // the index batch and the trailer. The next write makes them dead
     private long closingBytes;
     private volatile boolean needsIndex;
     private boolean needsFlush;
     private boolean hasNewRecords;
     private long newRecordsStart;
     private final Object flushLock = new Object();
-    // the tags of each section by column, for the columns used last
+    // the section tags of the columns used last
     private final Cache<Integer, SortedMap<Integer, byte[]>> localColumns = CacheBuilder.newBuilder()
         .maximumSize(MAX_LOCAL_COLUMNS)
         .build();
-    // the locations of damaged records. readOrMarkDamaged() adds a location without the lock of the file
+    // readOrMarkDamaged() adds a location without the lock
     private final Set<RecordLocation> damagedRecords = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
-    // the number of records in `index`, for a read without the lock
+    // for a read without the lock
     private volatile int recordCount;
 
     private PalettizedFile(Path path, boolean hasSections, Set<String> installedManagers) throws IOException {
@@ -105,11 +100,9 @@ public final class PalettizedFile implements Closeable {
     }
 
     /**
-     * Opens the file, or creates the file when it doesn't exist.
+     * Creates the file when it doesn't exist.
      *
-     * @param hasSections       whether each record of the file is of one section, or of a whole column
-     * @param installedManagers the names of the installed ChunkAPI managers
-     * @throws IOException if the file is of another version, or isn't a Palettized file
+     * @param hasSections whether each record is of one section, or of a whole column
      */
     public static PalettizedFile open(Path path, boolean hasSections, Set<String> installedManagers)
         throws IOException {
@@ -245,7 +238,7 @@ public final class PalettizedFile implements Closeable {
         return ByteBuffer.wrap(bytes);
     }
 
-    /** Returns false when the file doesn't end in a trailer that points at a whole index. */
+    /** Returns false when the file doesn't end in a valid trailer and index. */
     private boolean loadIndex() throws IOException {
         long trailerStart = end - PalettizedFileFormat.TRAILER_BYTES;
         if (trailerStart < PalettizedFileFormat.HEADER_BYTES) {
@@ -300,7 +293,7 @@ public final class PalettizedFile implements Closeable {
         return StoredRecord.decompress(frame, rawLength, location.hash());
     }
 
-    /** Builds the index from the batches. A batch that isn't whole, or doesn't match its hash, is skipped. */
+    /** Builds the index from the batches, and skips damaged batches. */
     private void scanBatches() throws IOException {
         index = new RecordIndex(0);
         managerNames = new ArrayList<>();
@@ -337,9 +330,7 @@ public final class PalettizedFile implements Closeable {
             && readAt(start, Integer.BYTES).getInt() == PalettizedFileFormat.TRAILER_MARKER;
     }
 
-    /**
-     * Copies the file with its damaged bytes, because a later write or compaction drops them. An earlier copy stays.
-     */
+    /** Keeps the damaged bytes, because a later write or compaction drops them. An earlier copy stays. */
     synchronized void keepDamagedCopy() {
         Path copy = path.resolveSibling(path.getFileName() + ".damaged");
         Palettized.LOG.error("file.damaged file={} copy={}", path, copy);
@@ -353,7 +344,7 @@ public final class PalettizedFile implements Closeable {
         }
     }
 
-    /** Returns null when the file doesn't have a whole batch at {@code start} that matches its hash. */
+    /** Returns null when no whole batch with a matching hash starts at {@code start}. */
     @Nullable
     private Batch readBatch(long start) throws IOException {
         long recordsStart = start + PalettizedFileFormat.BATCH_HEADER_BYTES;
@@ -447,9 +438,8 @@ public final class PalettizedFile implements Closeable {
         }
     }
 
-    // a record has its manager as a position in the list of names. A scan can skip the batch that has the newest
-    // list, so a record can have a position past the end of the list. Such a manager gets an empty name. Its records
-    // are dead, and a new manager doesn't get its position
+    // a scan can skip the batch with the newest list of names, so a record can have a position past its end. The empty
+    // name makes such records dead, and keeps a new manager from getting the position
     private void nameUnknownManagers() {
         index.forEach((orderKey, location) -> {
             if (PalettizedFileFormat.getTypeCode(orderKey) == RecordType.MANAGER_DATA.getCode()) {
@@ -469,18 +459,12 @@ public final class PalettizedFile implements Closeable {
             || installedManagers.contains(managerNames.get(PalettizedFileFormat.getManager(orderKey)));
     }
 
-    /** Returns whether the file has the {@link RecordType#COLUMN} record of the column at {@code x, z} in the file. */
     public synchronized boolean hasColumn(int x, int z) {
         return index.contains(
             PalettizedFileFormat.packOrderKey(PalettizedFileFormat.packColumn(x, z), RecordType.COLUMN, 0, 0));
     }
 
-    /**
-     * Returns the records of the column at {@code x, z} in the file, without those of uninstalled managers. A
-     * {@link LocalColumn} is split into one record for each section that has tags.
-     *
-     * @throws IOException if the file can't be read, or the {@link LocalColumn} of a section is damaged
-     */
+    /** Leaves out the records of uninstalled managers. Damaged section tags throw. */
     public synchronized List<StoredRecord> read(int x, int z) throws IOException {
         List<StoredRecord> records = new ArrayList<>(readByOrderKey(selectInstalled(x, z, orderKey -> true)).values());
         for (Map.Entry<Integer, byte[]> section : readLocalColumn(PalettizedFileFormat.packColumn(x, z)).entrySet()) {
@@ -489,7 +473,7 @@ public final class PalettizedFile implements Closeable {
         return records;
     }
 
-    /** Returns the tags of each section in the column's {@link LocalColumn} by its y. Don't change the map. */
+    /** Returns the tags of each section by its y. Don't change the map. */
     private SortedMap<Integer, byte[]> readLocalColumn(int column) throws IOException {
         RecordLocation location = index.get(PalettizedFileFormat.packLocalColumnKey(column));
         if (location == null) {
@@ -511,12 +495,7 @@ public final class PalettizedFile implements Closeable {
         return new StoredRecord(RecordKey.createSectionTags(sectionY), () -> tags);
     }
 
-    /**
-     * Returns the records of each column with a {@link RecordType#COLUMN} record, as {@link #read} does.
-     *
-     * @param columns the x and the z in the file of each column
-     * @return the records by the position in {@code columns}
-     */
+    /** A column without a {@link RecordType#COLUMN} record has no entry. */
     public synchronized Map<ChunkCoordIntPair, List<StoredRecord>> readColumns(Collection<ChunkCoordIntPair> columns)
         throws IOException {
         List<Map.Entry<Long, RecordLocation>> records = new ArrayList<>();
@@ -537,13 +516,7 @@ public final class PalettizedFile implements Closeable {
         return columnRecords;
     }
 
-    /**
-     * Returns the records of each section that has a record, as {@link #read} does.
-     *
-     * @param sections the x and the z in the file and the y in the zone of each section
-     * @return the records by the position in {@code sections}
-     * @throws IOException if the file can't be read, or the {@link LocalColumn} of a section is damaged
-     */
+    /** A section without a record has no entry. Each y is the section's y in the zone. */
     public synchronized Map<ChunkPosition, List<StoredRecord>> readSections(Collection<ChunkPosition> sections)
         throws IOException {
         List<Map.Entry<Long, RecordLocation>> records = new ArrayList<>();
@@ -577,17 +550,11 @@ public final class PalettizedFile implements Closeable {
         return sectionRecords;
     }
 
-    /**
-     * Returns whether the section of the column at {@code x, z} in the file has a record that {@link #read} returns.
-     */
     public synchronized boolean hasSection(int x, int z, int sectionY) throws IOException {
         return !selectInstalled(x, z, orderKey -> PalettizedFileFormat.getSectionY(orderKey) == sectionY).isEmpty()
             || readLocalColumn(PalettizedFileFormat.packColumn(x, z)).containsKey(sectionY);
     }
 
-    /**
-     * Returns the y of each section of the column at {@code x, z} in the file with a record that {@link #read} returns.
-     */
     public synchronized SortedSet<Integer> listSections(int x, int z) throws IOException {
         SortedSet<Integer> sections = new TreeSet<>(readLocalColumn(PalettizedFileFormat.packColumn(x, z)).keySet());
         for (Map.Entry<Long, RecordLocation> record : selectInstalled(x, z, orderKey -> true)) {
@@ -596,7 +563,7 @@ public final class PalettizedFile implements Closeable {
         return sections;
     }
 
-    /** Returns the selected records of the column without its {@link LocalColumn}. */
+    /** Leaves out the {@link LocalColumn}. */
     private List<Map.Entry<Long, RecordLocation>> selectInstalled(int x, int z, LongPredicate selected) {
         List<Map.Entry<Long, RecordLocation>> records = new ArrayList<>();
         for (Map.Entry<Long, RecordLocation> record : PalettizedFileFormat
@@ -612,7 +579,6 @@ public final class PalettizedFile implements Closeable {
         return PalettizedFileFormat.getTypeCode(orderKey) == RecordType.LOCAL_COLUMN.getCode();
     }
 
-    /** Returns the records by order key. */
     private Map<Long, StoredRecord> readByOrderKey(List<Map.Entry<Long, RecordLocation>> records) throws IOException {
         Map<Long, StoredRecord> read = new LinkedHashMap<>();
         List<Map.Entry<Long, RecordLocation>> ungrouped = new ArrayList<>();
@@ -702,23 +668,15 @@ public final class PalettizedFile implements Closeable {
     }
 
     /**
-     * Appends one batch with the payloads that differ from the column's current records. A current record whose key
-     * matches {@code replaced} and has no payload in {@code payloads} is deleted, except a record of an uninstalled
-     * manager. When nothing changed, the file stays as it is.
-     *
-     * @throws IllegalArgumentException if a payload is of a section in a file of whole columns, or the reverse
+     * Appends the payloads that differ from the current records. A current record that matches {@code replaced} and has
+     * no payload is deleted, except a record of an uninstalled manager.
      */
     public synchronized void write(int x, int z, Map<RecordKey, byte[]> payloads, Predicate<RecordKey> replaced)
         throws IOException {
         write(Collections.singletonList(new ColumnWrite(x, z, payloads, replaced)));
     }
 
-    /**
-     * Appends one batch with the records of several columns, each as {@link #write(int, int, Map, Predicate)} writes
-     * one column.
-     *
-     * @param writes at most one write of each column
-     */
+    /** Writes several columns as one batch. {@code writes} has at most one write of each column. */
     public synchronized void write(List<ColumnWrite> writes) throws IOException {
         Set<RecordKey> keys = new HashSet<>();
         for (ColumnWrite write : writes) {
@@ -779,11 +737,7 @@ public final class PalettizedFile implements Closeable {
         }
     }
 
-    /**
-     * Adds a {@link LocalColumn} with the tags of the write, and the current tags that the write doesn't replace.
-     *
-     * @param writtenColumns gets the tags by column when the batch has the record
-     */
+    /** Keeps the current tags that the write doesn't replace. {@code writtenColumns} gets the tags by column. */
     private void addLocalColumn(ColumnWrite write, BatchWriter batch,
         Map<Integer, SortedMap<Integer, byte[]>> writtenColumns) throws IOException {
         int column = PalettizedFileFormat.packColumn(write.x(), write.z());
@@ -824,7 +778,6 @@ public final class PalettizedFile implements Closeable {
         }
         byte[] payload = LocalColumn.encode(tags);
         HashCode hash = PalettizedFileFormat.hashPayload(payload);
-        // a damaged record can have the hash of the same tags
         if (current == null || isDamaged
             || !current.hash()
                 .equals(hash)) {
@@ -890,7 +843,7 @@ public final class PalettizedFile implements Closeable {
         deadBytes += getSize(previous);
     }
 
-    /** Forces the batches written so far to disk. Reads and writes don't wait for the disk. */
+    /** Other threads can read and write during the flush. */
     public void flush() throws IOException {
         // a flush on another thread clears `needsFlush` before the batches are on disk. Wait for that flush
         synchronized (flushLock) {
@@ -924,10 +877,6 @@ public final class PalettizedFile implements Closeable {
         return deadBytes + uninstalledBytes > 0 || hasNewRecords;
     }
 
-    /**
-     * Returns whether the file has more dead bytes than live bytes, and more than
-     * {@link WorldFormatConfig#getMinDeadBytes}.
-     */
     public synchronized boolean isDueForCompaction() {
         return deadBytes + uninstalledBytes > Math.max(liveBytes, WorldFormatConfig.getMinDeadBytes());
     }
@@ -936,14 +885,12 @@ public final class PalettizedFile implements Closeable {
         return closed;
     }
 
-    /** Returns the approximate heap size of the index. */
     public long getIndexBytes() {
         // the heap size of one entry of `index`, measured on a converted world
         final int RECORD_BYTES = 38;
         return (long) recordCount * RECORD_BYTES;
     }
 
-    /** Returns whether {@link #close} would write to the file, or drop the location of a damaged record. */
     public boolean isChanged() {
         return needsIndex || !damagedRecords.isEmpty();
     }
@@ -955,12 +902,10 @@ public final class PalettizedFile implements Closeable {
     }
 
     /**
-     * Copies the live records into a new file as {@link GroupedCopy} does, and replaces this file with the new file.
-     * Batches that other threads append during the copy are copied too. When the file can't be replaced, such as while
-     * another program has the file open, this file stays in use.
+     * Reads and writes go on during the copy. When the file can't be replaced, such as while another program has it
+     * open, the file stays in use as it is.
      *
-     * @param isInUse whether the file stays in use. The records written since the last compaction then stay out of the
-     *                groups, and {@link #close} writes the index
+     * @param isInUse keeps the records written since the last compaction out of the groups
      */
     public void compact(boolean isInUse) throws IOException {
         Snapshot snapshot;
@@ -1055,10 +1000,7 @@ public final class PalettizedFile implements Closeable {
         newRecordsStart = copy.end();
     }
 
-    /**
-     * Appends the batches from {@code tailStart} and then {@code indexAndTrailer}, and forces the compacted file to
-     * disk. When both are empty, the compacted file stays as it is.
-     */
+    /** Appends the batches written during the copy, and forces the compacted file to disk. */
     private void appendTail(long tailStart, byte[] indexAndTrailer, Path compacted) throws IOException {
         final int BUFFER_BYTES = 1 << 16;
         if (end == tailStart && indexAndTrailer.length == 0) {
@@ -1107,7 +1049,7 @@ public final class PalettizedFile implements Closeable {
             RecordLocation movedLocation = location.start() >= snapshot.end() ? location.moveBy(tailDistance)
                 : copy.records()
                     .get(orderKey);
-            // the copy doesn't have the records of uninstalled managers
+            // null for a record of an uninstalled manager
             if (movedLocation != null) {
                 moved.put(orderKey, movedLocation);
             }
@@ -1132,7 +1074,6 @@ public final class PalettizedFile implements Closeable {
         recordCount = index.size();
     }
 
-    /** Appends the index and a trailer when the file changed, and forces the file to disk. */
     @Override
     public synchronized void close() throws IOException {
         if (closed) {
@@ -1164,7 +1105,7 @@ public final class PalettizedFile implements Closeable {
             .array();
     }
 
-    /** Returns the {@code x << 5 | z} of each column with a {@link RecordType#COLUMN} record. */
+    /** Returns {@code x << 5 | z} of each saved column. */
     public synchronized List<Integer> listColumns() {
         List<Integer> columns = new ArrayList<>();
         for (int x = 0; x < PalettizedFileFormat.COLUMNS_PER_SIDE; x++) {
@@ -1200,17 +1141,15 @@ public final class PalettizedFile implements Closeable {
         }
     }
 
-    /** The records to copy into a compacted file, and the state of this file at that moment. */
     @Desugar
     private record Snapshot(SortedMap<Long, RecordLocation> live, List<String> managerNames, long end, long deadBytes,
         long newRecordsStart) {}
 
-    /** The compacted file at {@code path}, and where the records of a {@link Snapshot} are in it. */
     @Desugar
     private record CompactedFile(Path path, Map<Long, RecordLocation> records, @Nullable RecordLocation names,
         long end) {}
 
-    /** Where the records of a file are. The index and the trailer at the end of the file don't count. */
+    /** Where the records of a file are, without the index and the trailer at its end. */
     @Desugar
     private record FileState(RecordIndex index, @Nullable RecordLocation names, long end, long deadBytes) {}
 }

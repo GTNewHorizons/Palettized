@@ -20,13 +20,8 @@ import com.armisael.palettized.biome.ColumnBiomes;
 import com.armisael.palettized.world.ChunkStorage;
 
 /**
- * {@code PalettizedChunks} reads the saved chunks of a running server for mods that read region files without
- * Palettized, and reads and writes a chunk by column and section for mods that save that way. Any thread may call
- * these methods. {@link #registerConverter} is for mods that add their own data to the chunks of an existing world.
- *
- * <p>
- * A dimension folder is {@code WorldServer.getChunkSaveLocation()}: the world's folder for the Overworld, or the
- * dimension's folder in the world's folder.
+ * Reads and writes the saved chunks of a running server, whole or by column and section. Any thread may call these
+ * methods. A dimension folder is {@code WorldServer.getChunkSaveLocation()}.
  */
 public final class PalettizedChunks {
 
@@ -42,18 +37,17 @@ public final class PalettizedChunks {
         return Collections.unmodifiableList(CONVERTERS);
     }
 
-    /** @throws IOException if the file of the chunk can't be read */
     public static boolean isChunkSaved(File dimensionFolder, int chunkX, int chunkZ) throws IOException {
         return ChunkStorage.of(dimensionFolder)
             .hasChunk(chunkX, chunkZ);
     }
 
     /**
-     * Returns the NBT of a saved chunk, in the layout of a region file. {@link PalettizedSections} reads the blocks of
-     * each tag in {@code Level.Sections}.
+     * Returns the NBT of a saved chunk in the layout of an {@code .mca} file. {@link PalettizedSections} reads the
+     * blocks of each tag in {@code Level.Sections}. Damaged blocks, entities or manager data are logged and left out.
      *
      * @return {@code null} when the chunk isn't saved
-     * @throws IOException if the chunk is damaged
+     * @throws IOException if the file can't be read, or the column or the section tags are damaged
      */
     @Nullable
     public static NBTTagCompound readChunk(File dimensionFolder, int chunkX, int chunkZ) throws IOException {
@@ -62,8 +56,7 @@ public final class PalettizedChunks {
     }
 
     /**
-     * Returns the 256 biome IDs of a saved chunk. The biome at block x, z in the chunk is at {@code [z << 4 | x]}. A
-     * biome that isn't set yet has the ID 65535.
+     * Returns the biome IDs of a saved chunk, indexed by {@code z << 4 | x}. A biome that isn't set yet is 65535.
      *
      * @param levelTag the tag {@code Level} of {@link #readChunk} or {@link #readColumn}
      * @return {@code null} when the tag has no Palettized biomes
@@ -85,17 +78,17 @@ public final class PalettizedChunks {
         return biomeIds;
     }
 
-    /** Returns the position of each saved chunk of the dimension. */
     public static List<ChunkCoordIntPair> listChunks(File dimensionFolder) throws IOException {
         return ChunkStorage.of(dimensionFolder)
             .listChunks();
     }
 
     /**
-     * Returns the NBT of a saved chunk without its sections, entities, tile entities and tile ticks.
+     * Returns the NBT of a saved chunk without its sections, entities, tile entities and tile ticks. Damaged manager
+     * data is logged and left out.
      *
      * @return {@code null} when the chunk isn't saved
-     * @throws IOException if the chunk is damaged
+     * @throws IOException if the file can't be read, or the column is damaged
      */
     @Nullable
     public static NBTTagCompound readColumn(File dimensionFolder, int chunkX, int chunkZ) throws IOException {
@@ -104,8 +97,7 @@ public final class PalettizedChunks {
     }
 
     /**
-     * Saves the NBT of a chunk without its sections, which makes the chunk saved. {@code Level.Sections} and the
-     * entities, the tile entities and the tile ticks in {@code Level} aren't written.
+     * Marks the chunk as saved. Sections, entities, tile entities and tile ticks in the tag are ignored.
      */
     public static void writeColumn(File dimensionFolder, int chunkX, int chunkZ, NBTTagCompound columnTag)
         throws IOException {
@@ -113,28 +105,21 @@ public final class PalettizedChunks {
             .writeColumn(chunkX, chunkZ, columnTag);
     }
 
-    /**
-     * Returns the NBT of each saved chunk as {@link #readColumn} does, by the chunk's position. A chunk that isn't
-     * saved has no entry. The chunks that are in one file are read together. A file has 32 chunks on each side.
-     */
+    /** Reads the chunks of each file together. A chunk that isn't saved has no entry. */
     public static Map<ChunkCoordIntPair, NBTTagCompound> readColumns(File dimensionFolder,
         Collection<ChunkCoordIntPair> columns) throws IOException {
         return ChunkStorage.of(dimensionFolder)
             .readColumns(columns);
     }
 
-    /**
-     * Saves each chunk as {@link #writeColumn} does. The chunks that are in one file are one write to the file.
-     *
-     * @param columnTags the tag of each chunk by the chunk's position
-     */
+    /** Writes the chunks of each file together. */
     public static void writeColumns(File dimensionFolder, Map<ChunkCoordIntPair, NBTTagCompound> columnTags)
         throws IOException {
         ChunkStorage.of(dimensionFolder)
             .writeColumns(columnTags);
     }
 
-    /** @param sectionY the section's y, which is 0 to 15 in a world of vanilla's height */
+    /** @param sectionY 0 to 15 in a world of vanilla's height */
     public static boolean isSectionSaved(File dimensionFolder, int sectionX, int sectionY, int sectionZ)
         throws IOException {
         return ChunkStorage.of(dimensionFolder)
@@ -142,10 +127,11 @@ public final class PalettizedChunks {
     }
 
     /**
-     * Returns the NBT of a saved section in the layout of {@link #writeSection}. A section of air in full skylight
-     * doesn't have the tag {@code Palettized}. The NBT doesn't have the tag {@code Y}.
+     * Returns the tag that {@link #writeSection} saved, without {@code Y}. The tag {@code Palettized} is missing when
+     * the section is air in full skylight, or when its blocks are damaged.
      *
      * @return {@code null} when the section isn't saved
+     * @throws IOException if the file can't be read, or the section tags are damaged
      */
     @Nullable
     public static NBTTagCompound readSection(File dimensionFolder, int sectionX, int sectionY, int sectionZ)
@@ -154,10 +140,7 @@ public final class PalettizedChunks {
             .readSection(sectionX, sectionY, sectionZ);
     }
 
-    /**
-     * Returns the NBT of each saved section as {@link #readSection} does, by the section's position. A section that
-     * isn't saved has no entry. The sections that are in one file are read together.
-     */
+    /** Reads the sections of each file together. A section that isn't saved has no entry. */
     public static Map<ChunkPosition, NBTTagCompound> readSections(File dimensionFolder,
         Collection<ChunkPosition> sections) throws IOException {
         return ChunkStorage.of(dimensionFolder)
@@ -165,11 +148,10 @@ public final class PalettizedChunks {
     }
 
     /**
-     * Saves one section, and replaces what was saved of the section.
+     * Saves a section, and replaces all that was saved of it.
      *
-     * @param sectionTag a tag as in {@code Level.Sections} with the blocks in the tag {@code Palettized}, which can
-     *                   also have the {@code Entities}, the {@code TileEntities} and the {@code TileTicks} of the
-     *                   section. Other tags are saved as they are
+     * @param sectionTag a tag as in {@code Level.Sections}, with the blocks in the tag {@code Palettized}. It can also
+     *                   have the {@code Entities}, {@code TileEntities} and {@code TileTicks} of the section
      */
     public static void writeSection(File dimensionFolder, int sectionX, int sectionY, int sectionZ,
         NBTTagCompound sectionTag) throws IOException {
@@ -177,33 +159,27 @@ public final class PalettizedChunks {
             .writeSection(sectionX, sectionY, sectionZ, sectionTag);
     }
 
-    /**
-     * Saves each section as {@link #writeSection} does. The sections that are in one file are one write to the file. A
-     * file has 32 sections on each side.
-     *
-     * @param sectionTags the tag of each section by its position, as in {@link #listSections}
-     */
+    /** Writes the sections of each file together. */
     public static void writeSections(File dimensionFolder, Map<ChunkPosition, NBTTagCompound> sectionTags)
         throws IOException {
         ChunkStorage.of(dimensionFolder)
             .writeSections(sectionTags);
     }
 
-    /** Returns the position of each saved section of the dimension. */
+    /** Returns section positions, not block positions. */
     public static List<ChunkPosition> listSections(File dimensionFolder) throws IOException {
         return ChunkStorage.of(dimensionFolder)
             .listSections();
     }
 
     /**
-     * Copies the given chunks of a region file or a zone file to a new file. Suspend world saves until the region file
-     * and its zone files are copied, or the copies can be from different saves.
+     * Copies chunks of a region file or a zone file. Suspend world saves until the region file and its zone files are
+     * copied, or the copies can be from different saves.
      *
-     * @param source a file in the {@code region} folder of a dimension
      * @param target a file that doesn't exist or is empty
      * @return the number of chunks that the copy has
      * @throws IOException              if a file can't be read or written, or a given chunk is damaged
-     * @throws IllegalArgumentException if {@code source} doesn't have the name of a region file or a zone file
+     * @throws IllegalArgumentException if {@code source} isn't named like a region file or a zone file
      */
     public static int copyChunks(File source, Collection<ChunkCoordIntPair> chunks, File target) throws IOException {
         File regionFolder = source.getAbsoluteFile()
@@ -213,9 +189,8 @@ public final class PalettizedChunks {
     }
 
     /**
-     * Forces the columns and the sections that were written before this call to disk, and waits until that is done.
-     * Palettized also does this without a wait when a save of the world ends, so only a mod that needs the wait calls
-     * this method.
+     * Forces earlier writes to disk, and waits for that. Palettized does the same without the wait when a world save
+     * ends.
      */
     public static void flush(File dimensionFolder) throws IOException {
         ChunkStorage.of(dimensionFolder)

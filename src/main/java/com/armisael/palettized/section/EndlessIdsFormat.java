@@ -66,8 +66,7 @@ public enum EndlessIdsFormat {
         }
     };
 
-    // one buffer per thread: chunks load on Forge's chunk I/O thread and the server thread, and packets arrive on the
-    // client thread
+    // one buffer per thread, because the server writes packets while the client reads them
     private static final ThreadLocal<int[]> VALUES = ThreadLocal.withInitial(() -> new int[IPalettizedSection.SIZE]);
     private static final ThreadLocal<byte[]> LAYER_BYTES = ThreadLocal
         .withInitial(() -> new byte[IPalettizedSection.SIZE]);

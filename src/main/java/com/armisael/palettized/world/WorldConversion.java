@@ -56,28 +56,19 @@ import com.github.bsideup.jabel.Desugar;
 import com.google.common.io.ByteStreams;
 
 /**
- * Converts every region file of a save into a region file of Palettized with the chunks' columns, and a zone file with
- * their sections. The sections of a region file are in vanilla's or EndlessIDs' tags. Each thread
- * converts one region file at a time, and reads the two new files back. The new files are in the dimension's region
- * folder too. Once every file of a dimension is converted, the {@code .mca} files of the folder are
- * deleted, except a file with a chunk that can't be read. When a file of the dimension fails, they stay, and the next
- * pass converts the whole dimension again.
+ * Converts each {@code .mca} file of a save into a region file and a zone file in the same folder. The {@code .mca}
+ * files of a dimension are deleted once all of them are converted, except a file with a chunk that can't be read. When
+ * a file fails, they stay, and the next pass converts only the chunks that the new files don't have.
  */
 public final class WorldConversion {
 
-    // the loading screen reads the pass that runs now from the client thread. A pass runs while the server loads a
-    // world, so one pass runs at a time
+    // the loading screen reads this from the client thread
     @Nullable
     private static volatile RunningPass runningPass;
 
     private WorldConversion() {}
 
-    /**
-     * Converts every region file of the save. A save directory that can't be listed counts as one failed file.
-     *
-     * @param managers   the names of the installed ChunkAPI managers
-     * @param converters the converters of each chunk, in the order that they run
-     */
+    /** A save directory that can't be listed counts as one failed file. */
     public static PassResult convert(Path saveDirectory, Set<String> managers, List<IChunkConverter> converters) {
         return runPass(
             saveDirectory,
@@ -125,7 +116,6 @@ public final class WorldConversion {
         return result;
     }
 
-    /** Returns the progress of the pass that runs now, or null when no pass runs. */
     @Nullable
     public static PassProgress getProgress() {
         RunningPass pass = runningPass;
@@ -204,7 +194,6 @@ public final class WorldConversion {
         return position != null && position.isRegion();
     }
 
-    // the game and mods save the chunks of each dimension in a folder named region
     private static boolean isRegionFile(Path path, Predicate<String> isRegionName) {
         final String REGION_FOLDER = "region";
         Path parent = path.getParent();
@@ -311,7 +300,6 @@ public final class WorldConversion {
     @Desugar
     private record RunningPass(Tally tally, int regionFiles, long startNanos) {}
 
-    /** Converts one region file into the region file and the zone file of the same 32 by 32 chunks. */
     private static final class RegionConversion {
 
         private static final int SECTOR_BYTES = 4096;
@@ -363,16 +351,14 @@ public final class WorldConversion {
         }
 
         /**
-         * A new file gets its name once the file is checked, the zone file before the region file. A file of Palettized
-         * that exists is from an interrupted pass, or from before the world ran without Palettized. The game without
-         * Palettized generates the chunks again in region files. The chunks of Palettized's region file stay, and only
-         * the chunks that Palettized's region file doesn't have are added.
+         * Palettized's files exist already after an interrupted pass, or when the world ran without Palettized for a
+         * while and the game generated the chunks again as {@code .mca}. Their chunks stay, and only missing chunks are
+         * added.
          */
         void run() throws IOException {
             Files.createDirectories(columns.path.getParent());
             int convertedChunks;
             try (FileChannel source = FileChannel.open(regionFile, StandardOpenOption.READ)) {
-                // a file shorter than the two header sectors doesn't have a whole header to convert
                 if (source.size() < HEADER_SECTORS * SECTOR_BYTES) {
                     return;
                 }
@@ -385,6 +371,7 @@ public final class WorldConversion {
             if (convertedChunks > 0) {
                 checkFiles();
             }
+            // the zone file first, because a chunk in the region file counts as converted
             sections.finish(convertedChunks > 0);
             columns.finish(convertedChunks > 0);
             tally.convertedChunks.add(convertedChunks);
@@ -420,10 +407,8 @@ public final class WorldConversion {
         }
 
         /**
-         * Returns the records of the chunk, or null when the region file doesn't have the chunk or the game can't read
-         * the chunk. The game generates such a chunk again.
-         *
-         * @throws IOException if a converter fails, or the region file can't be read
+         * Returns null when the region file doesn't have the chunk or the chunk is damaged. The game generates such a
+         * chunk again.
          */
         @Nullable
         private Map<RecordKey, byte[]> readRecords(FileChannel source, int chunk) throws IOException {
@@ -437,13 +422,12 @@ public final class WorldConversion {
                 convertTerrain(chunkTag);
                 ColumnBiomes.convertNbt(chunkTag.getCompoundTag(ChunkRecords.LEVEL));
             } catch (IOException | RuntimeException exception) {
-                // for a damaged tag in a record that decompresses, vanilla's NBT reader throws ReportedException,
-                // NullPointerException or NegativeArraySizeException
+                // vanilla's NBT reader throws various unchecked exceptions for a damaged tag
                 countUnreadable();
                 Palettized.LOG.warn("pass.chunk.unreadable file={} chunk={}", regionFile, chunk, exception);
                 return null;
             }
-            // the catch block leaves out the chunk. A failed converter must fail the whole file
+            // outside the try block, because a failed converter must fail the whole file
             runConverters(converters, chunkX + chunk % CHUNKS_PER_SIDE, chunkZ + chunk / CHUNKS_PER_SIDE, chunkTag);
             return ChunkRecords.split(chunkTag, managers);
         }
@@ -461,10 +445,7 @@ public final class WorldConversion {
             tally.filesWithUnreadableChunks.add(regionFile);
         }
 
-        /**
-         * Returns the sectors at the chunk's location, or null for a chunk without a location. A location outside the
-         * file or without sectors has no bytes to keep, and vanilla's RegionFile doesn't read the chunk either.
-         */
+        /** Returns null for a chunk without a location or with a damaged one. Vanilla doesn't read those either. */
         @Nullable
         private byte[] readSectors(FileChannel source, int chunk) throws IOException {
             int location = locations[chunk];
@@ -483,8 +464,7 @@ public final class WorldConversion {
             return readFully(source, start, (int) Math.min(sectorBytes, source.size() - start)).array();
         }
 
-        // for a location with the count 255, Hodgepodge's RegionFile computes the sector count (length + 4) / 4096 + 1
-        // from the record's length
+        // for the count 255, Hodgepodge's RegionFile computes the real count from the record's length
         private static long countSectors(FileChannel source, int location, long start) throws IOException {
             int sectorCount = location & SECTOR_COUNT_MASK;
             if (sectorCount < MAX_RECORD_SECTORS || start + Integer.BYTES > source.size()) {
@@ -494,7 +474,6 @@ public final class WorldConversion {
             return length > 0 ? ((long) length + Integer.BYTES) / SECTOR_BYTES + 1 : sectorCount;
         }
 
-        /** @throws IOException if the length or the compression type is unknown, or the compressed NBT is damaged */
         private static NBTTagCompound readChunkTag(byte[] sectors) throws IOException {
             final int DATA_START = Integer.BYTES + 1;
             int length = sectors.length < DATA_START ? 0
@@ -519,8 +498,7 @@ public final class WorldConversion {
             } else {
                 throw new IOException("Compression type " + compression + " (expected 1 or 2)");
             }
-            // vanilla's NBT reader turns a damaged stream into an unchecked ReportedException with a crash report.
-            // Decompressing the whole record first fails with an IOException here
+            // vanilla's NBT reader builds a crash report for a damaged stream. Decompress first to get an IOException
             byte[] nbt;
             try (InputStream in = decompressed) {
                 nbt = ByteStreams.toByteArray(in);
@@ -533,11 +511,7 @@ public final class WorldConversion {
             return chunkTag;
         }
 
-        /**
-         * Replaces the block and light tags of each section with {@link TerrainFormat#TAG}.
-         *
-         * @throws IOException if a section is outside the world
-         */
+        /** Replaces the block and light tags of each section with {@link TerrainFormat#TAG}. */
         private static void convertTerrain(NBTTagCompound chunkTag) throws IOException {
             NBTTagList sections = getSections(chunkTag);
             for (int i = 0; i < sections.tagCount(); i++) {
@@ -565,7 +539,6 @@ public final class WorldConversion {
             }
         }
 
-        /** @throws IOException if a record of a converted chunk is missing, or doesn't match its hash */
         private void checkFiles() throws IOException {
             try (PalettizedFile region = PalettizedFile.open(columns.written, false, managers);
                 PalettizedFile zone = PalettizedFile.open(sections.written, true, managers)) {
@@ -606,7 +579,7 @@ public final class WorldConversion {
             return buffer;
         }
 
-        /** A file that the conversion writes under another name until the file is checked, unless the file exists. */
+        /** A new file is written under a temporary name until it is checked. */
         private static final class Target {
 
             final Path path;

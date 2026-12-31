@@ -34,15 +34,11 @@ import com.armisael.palettized.worldformat.StoredRecord;
 import com.falsepattern.chunk.api.DataRegistry;
 import com.github.bsideup.jabel.Desugar;
 
-/**
- * Reads and writes the chunks of one dimension in its Palettized files. A thread of its own compacts and closes the
- * files after a save.
- */
+/** Reads and writes the saved chunks of one dimension. */
 public final class ChunkStorage {
 
     static final String FOLDER = "region";
 
-    // every loader of a dimension shares the dimension's open files, as with vanilla's `RegionFileCache`
     private static final Map<Path, ChunkStorage> STORAGES = new ConcurrentHashMap<>();
     private static final ExecutorService MAINTENANCE = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "Palettized files");
@@ -59,8 +55,7 @@ public final class ChunkStorage {
     private final AtomicBoolean saveEnded = new AtomicBoolean();
     // a mod that saves by column and section doesn't queue chunks for the file IO thread
     private volatile boolean hasSectionSaves;
-    // the positions of chunks whose file couldn't be read. The game generates such a chunk again, and a save of the
-    // generated chunk would replace the chunk in the file
+    // chunks whose file couldn't be read. A save of the regenerated chunk would replace the chunk in the file
     private final Set<Long> unreadChunks = ConcurrentHashMap.newKeySet();
     // the game doesn't save a chunk again until the chunk changes, so failed saves wait here for a retry
     private final Map<Long, NBTTagCompound> failedSaves = new ConcurrentHashMap<>();
@@ -73,7 +68,6 @@ public final class ChunkStorage {
             DataRegistry.getRegisteredManagers());
     }
 
-    /** @param dimensionFolder the folder of the world, or of the dimension in the folder of the world */
     public static ChunkStorage of(File dimensionFolder) {
         // two paths of one folder would open a file twice, and each would miss the writes of the other
         Path path = dimensionFolder.toPath()
@@ -82,7 +76,7 @@ public final class ChunkStorage {
         return STORAGES.computeIfAbsent(path, ChunkStorage::new);
     }
 
-    /** Returns whether the chunk is saved. A chunk whose file can't be read counts as not saved, and is logged. */
+    /** Returns false, and logs, when the file can't be read. */
     public boolean canLoadChunk(int chunkX, int chunkZ) {
         try {
             return hasChunk(chunkX, chunkZ);
@@ -99,11 +93,7 @@ public final class ChunkStorage {
             || palettizedFolder.hasChunk(chunkX, chunkZ);
     }
 
-    /**
-     * Returns the NBT of the chunk as {@link #readChunk} does. When the file can't be read, {@link #writeChunk} skips
-     * the chunk until a later call reads the chunk, or until the file can be read and doesn't have the chunk. When a
-     * record is damaged, {@link #writeChunk} replaces the chunk.
-     */
+    /** When the file can't be read, {@link #writeChunk} skips the chunk to keep the one in the file. */
     @Nullable
     public NBTTagCompound loadChunk(int chunkX, int chunkZ) throws IOException {
         long position = ChunkCoordIntPair.chunkXZ2Int(chunkX, chunkZ);
@@ -125,12 +115,7 @@ public final class ChunkStorage {
         }
     }
 
-    /**
-     * Returns the NBT of the chunk, or null when the chunk isn't saved. A damaged record is logged and left out.
-     *
-     * @throws IOException if the file can't be read, or the {@link RecordKey#COLUMN} record or the record with the tags
-     *                     of the sections is damaged
-     */
+    /** A damaged record is logged and left out, but a damaged column or damaged section tags throw. */
     @Nullable
     public NBTTagCompound readChunk(int chunkX, int chunkZ) throws IOException {
         NBTTagCompound failedSave = copyFailedSave(ChunkCoordIntPair.chunkXZ2Int(chunkX, chunkZ));
@@ -159,12 +144,7 @@ public final class ChunkStorage {
         return records.isEmpty() ? null : ChunkRecords.merge(chunkX, chunkZ, decompress(chunkX, 0, chunkZ, records));
     }
 
-    /**
-     * A damaged record is logged and left out, except the {@link RecordKey#COLUMN} record. The next save replaces the
-     * record, so a copy of its file is kept.
-     *
-     * @param sectionY the y in the world of a section whose zone file has the records
-     */
+    /** Leaves damaged records out, except the column. The next save replaces them, so their file is copied. */
     private Map<RecordKey, byte[]> decompress(int chunkX, int sectionY, int chunkZ, List<StoredRecord> records)
         throws IOException {
         Map<RecordKey, byte[]> payloads = new LinkedHashMap<>();
@@ -174,8 +154,7 @@ public final class ChunkStorage {
             } catch (IOException exception) {
                 if (record.key()
                     .equals(RecordKey.COLUMN)) {
-                    // the game generates the chunk again, and a save replaces the column and the sections. Copy the
-                    // region file and the zone file
+                    // the game generates the chunk again, and its save replaces the column and the sections
                     palettizedFolder.keepDamagedCopy(chunkX, sectionY, chunkZ, record.key());
                     palettizedFolder.keepDamagedCopy(chunkX, sectionY, chunkZ, RecordKey.createTerrain(0));
                     throw exception;
@@ -193,12 +172,7 @@ public final class ChunkStorage {
         return payloads;
     }
 
-    /**
-     * Appends the records of the chunk that changed. The sections above the height of the world stay as they are. A
-     * chunk that can't be written is kept in memory, and {@link #retryFailedSaves} writes it later.
-     *
-     * @throws IOException if too many chunks wait for a retry
-     */
+    /** A save that fails waits for {@link #retryFailedSaves}. Throws when too many saves wait. */
     public void writeChunk(int chunkX, int chunkZ, NBTTagCompound chunkTag) throws IOException {
         final int MAX_FAILED_SAVES = 1024;
         long position = ChunkCoordIntPair.chunkXZ2Int(chunkX, chunkZ);
@@ -206,8 +180,7 @@ public final class ChunkStorage {
             Palettized.LOG.error("chunk.save.skipped folder={} chunkX={} chunkZ={}", dimensionFolder, chunkX, chunkZ);
             return;
         }
-        // canLoadChunk() returns false for a chunk that isn't in the file, and doesn't remove the position. Remove the
-        // position here
+        // canLoadChunk() doesn't remove the position of a chunk that isn't in the file
         unreadChunks.remove(position);
         synchronized (failedSaves) {
             try {
@@ -241,7 +214,6 @@ public final class ChunkStorage {
         }
     }
 
-    /** Throws when the write fails. {@link #writeChunk} retries it later. */
     void appendChunk(int chunkX, int chunkZ, NBTTagCompound chunkTag) throws IOException {
         Map<RecordKey, byte[]> payloads = ChunkRecords.split(chunkTag, DataRegistry.getRegisteredManagers());
         palettizedFolder.write(chunkX, chunkZ, payloads, key -> key.sectionY() < ChunkRecords.SECTIONS);
@@ -251,22 +223,14 @@ public final class ChunkStorage {
         return palettizedFolder.listChunks();
     }
 
-    /**
-     * Returns the NBT of the whole column that {@link #writeColumn} or {@link #writeChunk} wrote, or null when no chunk
-     * is saved at the position. The NBT doesn't have sections, entities, tile entities or tile ticks.
-     *
-     * @throws IOException if the file can't be read, or the {@link RecordKey#COLUMN} record is damaged
-     */
+    /** Returns the NBT without sections, entities, tile entities and tile ticks, or null when the chunk isn't saved. */
     @Nullable
     public NBTTagCompound readColumn(int chunkX, int chunkZ) throws IOException {
         ChunkCoordIntPair column = new ChunkCoordIntPair(chunkX, chunkZ);
         return readColumns(Collections.singletonList(column)).get(column);
     }
 
-    /**
-     * Returns the NBT of each whole column as {@link #readColumn} does, by the chunk's position. A position without a
-     * saved chunk has no entry. The columns of one region file are read together.
-     */
+    /** A column that isn't saved has no entry. */
     public Map<ChunkCoordIntPair, NBTTagCompound> readColumns(Collection<ChunkCoordIntPair> columns)
         throws IOException {
         Map<ChunkCoordIntPair, NBTTagCompound> columnTags = new HashMap<>();
@@ -280,19 +244,11 @@ public final class ChunkStorage {
         return columnTags;
     }
 
-    /**
-     * Writes the NBT of a whole column, which makes a chunk saved at the position. {@code Level.Sections} and the
-     * entities, the tile entities and the tile ticks in {@code Level} aren't written.
-     */
+    /** Makes the chunk saved. Sections, entities, tile entities and tile ticks aren't written. */
     public void writeColumn(int chunkX, int chunkZ, NBTTagCompound columnTag) throws IOException {
         writeColumns(Collections.singletonMap(new ChunkCoordIntPair(chunkX, chunkZ), columnTag));
     }
 
-    /**
-     * Writes each whole column as {@link #writeColumn} does. The columns of one region file are one batch.
-     *
-     * @param columnTags the tag of each column by the chunk's position
-     */
     public void writeColumns(Map<ChunkCoordIntPair, NBTTagCompound> columnTags) throws IOException {
         hasSectionSaves = true;
         Map<ChunkCoordIntPair, Map<RecordKey, byte[]>> columns = new LinkedHashMap<>();
@@ -304,28 +260,19 @@ public final class ChunkStorage {
         palettizedFolder.writeColumns(columns, key -> true);
     }
 
-    /** @param sectionY the section's y in the world. A world of vanilla's height has the sections 0 to 15 */
+    /** @param sectionY the section's y in the world */
     public boolean hasSection(int sectionX, int sectionY, int sectionZ) throws IOException {
         return palettizedFolder.hasSection(sectionX, sectionY, sectionZ);
     }
 
-    /**
-     * Returns the NBT of one section in the layout of {@link #writeSection}, or null when the section isn't saved. A
-     * section of air in full skylight doesn't have the tag {@code Palettized}. A damaged record is logged and left out.
-     *
-     * @param sectionY the section's y in the world
-     * @throws IOException if the file can't be read, or the record with the tags of the section is damaged
-     */
+    /** Returns null when the section isn't saved. Air in full skylight doesn't have the tag {@code Palettized}. */
     @Nullable
     public NBTTagCompound readSection(int sectionX, int sectionY, int sectionZ) throws IOException {
         ChunkPosition section = new ChunkPosition(sectionX, sectionY, sectionZ);
         return readSections(Collections.singletonList(section)).get(section);
     }
 
-    /**
-     * Returns the NBT of each saved section as {@link #readSection} does, by the section's position. A section that
-     * isn't saved has no entry. The sections of one zone file are read together.
-     */
+    /** A section that isn't saved has no entry. */
     public Map<ChunkPosition, NBTTagCompound> readSections(Collection<ChunkPosition> sections) throws IOException {
         Map<ChunkPosition, NBTTagCompound> sectionTags = new HashMap<>();
         for (Map.Entry<ChunkPosition, List<StoredRecord>> records : palettizedFolder.readSections(sections)
@@ -340,23 +287,11 @@ public final class ChunkStorage {
         return sectionTags;
     }
 
-    /**
-     * Writes the NBT of one section, and replaces what was saved of the section.
-     *
-     * @param sectionY   the section's y in the world
-     * @param sectionTag a tag as in {@code Level.Sections}, which can also have the {@code Entities}, the
-     *                   {@code TileEntities} and the {@code TileTicks} of the section. The terrain is read from the tag
-     *                   {@code Palettized}
-     */
+    /** @param sectionTag a tag as in {@code Level.Sections}, which can also have the section's entities and ticks */
     public void writeSection(int sectionX, int sectionY, int sectionZ, NBTTagCompound sectionTag) throws IOException {
         writeSections(Collections.singletonMap(new ChunkPosition(sectionX, sectionY, sectionZ), sectionTag));
     }
 
-    /**
-     * Writes each section as {@link #writeSection} does. The sections of one zone file are one batch.
-     *
-     * @param sectionTags the tag of each section by its position, as in {@link #listSections}
-     */
     public void writeSections(Map<ChunkPosition, NBTTagCompound> sectionTags) throws IOException {
         hasSectionSaves = true;
         Map<ChunkPosition, Map<RecordKey, byte[]>> sections = new LinkedHashMap<>();
@@ -371,7 +306,6 @@ public final class ChunkStorage {
         palettizedFolder.writeSections(sections);
     }
 
-    /** Returns the position of each saved section. */
     public List<ChunkPosition> listSections() throws IOException {
         return palettizedFolder.listSections();
     }
@@ -386,15 +320,11 @@ public final class ChunkStorage {
         return palettizedFolder.copyChunks(position, chunks, target.toPath());
     }
 
-    /** Forces each finished write to disk, and waits until that is done. */
     public void flush() throws IOException {
         palettizedFolder.flush();
     }
 
-    /**
-     * Flushes the files of the loader's dimension once the file IO thread has written the chunks of this save. A
-     * dimension with column or section saves is also flushed now.
-     */
+    /** Flushes once the file IO thread has written the chunks of this save. Section saves don't use that thread. */
     public static void endSave(AnvilChunkLoader loader) {
         ChunkStorage storage = of(loader.chunkSaveLocation);
         if (storage.hasSectionSaves) {
@@ -405,7 +335,7 @@ public final class ChunkStorage {
         ThreadedFileIOBase.threadedIOInstance.queueIO(loader);
     }
 
-    /** Finishes a save that {@link #endSave} ended. Call when no chunk of the dimension waits for its save. */
+    /** Call when no chunk of the dimension waits for its save. */
     public void onQueueEmpty() {
         if (saveEnded.getAndSet(false)) {
             finishSave();
@@ -462,7 +392,7 @@ public final class ChunkStorage {
         }
     }
 
-    /** Compacts and closes the files without a wait. A later read or write opens a file again. */
+    /** Doesn't wait. A later read or write opens a file again. */
     public void close() {
         if (filesToCompact == 0 && isServerStopping()) {
             filesToCompact = countFilesToCompact();
@@ -491,7 +421,7 @@ public final class ChunkStorage {
         return new CloseProgress(Math.max(0, files - countFilesToCompact()), files);
     }
 
-    /** Closes the files of every dimension, and waits until the compactions are done. */
+    /** Waits until the files of every dimension are compacted and closed. */
     public static void closeAll() {
         for (ChunkStorage storage : STORAGES.values()) {
             storage.close();

@@ -13,9 +13,8 @@ import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArrayCodec;
 
 /**
- * Moves the states of a section into Palettized's saves and packets, and back. A save has the states in the section's
- * terrain ({@link TerrainFormat}), and a packet has them through {@link PalettizedArrayCodec} with {@link IStateCodec}
- * as the value codec.
+ * Moves the states of a section into Palettized's saves and packets, and back. Saves use {@link TerrainFormat}, and
+ * packets use {@link PalettizedArrayCodec} with {@link PacketStates}.
  */
 public final class PalettizedSectionFormat {
 

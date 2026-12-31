@@ -37,12 +37,8 @@ import com.armisael.palettized.Palettized;
 import com.github.bsideup.jabel.Desugar;
 
 /**
- * The region files and zone files of one dimension. A region file {@code r.<x>.<z>.palettized} has the records of whole
- * columns, and a zone file {@code z.<x>.<y>.<z>.palettized} has the records of sections. The sections of a chunk are in
- * the zone at height 0, and a zone at another height has the sections of a taller world. A chunk is saved when its
- * region file has the {@link RecordKey#COLUMN} record. A file is opened on its first use. {@link #finishSave} closes a
- * file that isn't used for {@link #MAX_IDLE_SAVES} saves, {@link #limitOpenFiles} closes unchanged files, and
- * {@link #close} closes every file.
+ * The files of one dimension. Region files have the records of whole columns, and zone files have the records of
+ * sections. A chunk is saved when its region file has the {@link RecordKey#COLUMN} record.
  *
  * <p>
  * Any thread may call these methods. Chunk coordinates are those of the world.
@@ -64,16 +60,11 @@ public final class PalettizedFolder {
     private final Set<FilePosition> missingFiles = ConcurrentHashMap.newKeySet();
     private int saves;
 
-    /**
-     * @param folder            the {@code region} folder of the dimension. The first write creates the folder
-     * @param installedManagers the names of the installed ChunkAPI managers
-     */
     public PalettizedFolder(Path folder, Set<String> installedManagers) {
         this.folder = folder;
         this.installedManagers = installedManagers;
     }
 
-    /** Returns whether a chunk is saved at the position. */
     public boolean hasChunk(int chunkX, int chunkZ) throws IOException {
         return runOnFile(
             FilePosition.ofRegion(chunkX, chunkZ),
@@ -82,10 +73,7 @@ public final class PalettizedFolder {
             region -> region.hasColumn(chunkX & IN_FILE_MASK, chunkZ & IN_FILE_MASK));
     }
 
-    /**
-     * Returns the records of the chunk's column and of its sections in the zone at height 0, or an empty list when no
-     * chunk is saved at the position.
-     */
+    /** Returns the column and its sections in the zone at height 0, or an empty list when the chunk isn't saved. */
     public List<StoredRecord> read(int chunkX, int chunkZ) throws IOException {
         // the lock of the region file keeps a write of the chunk from running between the two reads
         return runOnFile(FilePosition.ofRegion(chunkX, chunkZ), false, Collections.emptyList(), region -> {
@@ -105,16 +93,12 @@ public final class PalettizedFolder {
         });
     }
 
-    /** Returns the records of the whole column, or an empty list when no chunk is saved at the position. */
     public List<StoredRecord> readColumn(int chunkX, int chunkZ) throws IOException {
         ChunkCoordIntPair column = new ChunkCoordIntPair(chunkX, chunkZ);
         return readColumns(Collections.singletonList(column)).getOrDefault(column, Collections.emptyList());
     }
 
-    /**
-     * Returns the records of each column as {@link #readColumn} does, by the chunk's position. A position without a
-     * saved chunk has no entry. The columns of one region file are read together.
-     */
+    /** A column that isn't saved has no entry. */
     public Map<ChunkCoordIntPair, List<StoredRecord>> readColumns(Collection<ChunkCoordIntPair> columns)
         throws IOException {
         return readByFile(
@@ -124,20 +108,13 @@ public final class PalettizedFolder {
             PalettizedFile::readColumns);
     }
 
-    /**
-     * Returns the records of one section. The {@code sectionY} of each key is {@link #getSectionInZone}.
-     *
-     * @param sectionY the section's y in the world. A world of vanilla's height has the sections 0 to 15
-     */
+    /** The {@code sectionY} of each key is {@link #getSectionInZone}. */
     public List<StoredRecord> readSection(int sectionX, int sectionY, int sectionZ) throws IOException {
         ChunkPosition section = new ChunkPosition(sectionX, sectionY, sectionZ);
         return readSections(Collections.singletonList(section)).getOrDefault(section, Collections.emptyList());
     }
 
-    /**
-     * Returns the records of each section as {@link #readSection} does, by the section's position. A section without a
-     * record has no entry. The sections of one zone file are read together.
-     */
+    /** A section without a record has no entry. */
     public Map<ChunkPosition, List<StoredRecord>> readSections(Collection<ChunkPosition> sections) throws IOException {
         return readByFile(
             sections,
@@ -149,12 +126,7 @@ public final class PalettizedFolder {
             PalettizedFile::readSections);
     }
 
-    /**
-     * Reads each file once, and returns the records by the position in {@code positions}.
-     *
-     * @param toInFile returns the position in its file of a position in the world
-     * @param read     reads the records at positions in a file
-     */
+    /** @param toInFile returns the position in its file of a position in the world */
     private <P> Map<P, List<StoredRecord>> readByFile(Collection<P> positions, Function<P, FilePosition> findFile,
         UnaryOperator<P> toInFile, FileRead<P> read) throws IOException {
         Map<FilePosition, Map<P, P>> files = new LinkedHashMap<>();
@@ -186,11 +158,7 @@ public final class PalettizedFolder {
             zone -> zone.hasSection(sectionX & IN_FILE_MASK, sectionZ & IN_FILE_MASK, getSectionInZone(sectionY)));
     }
 
-    /**
-     * Writes the records of a chunk as {@link PalettizedFile#write} does. The records of the sections go to the zone at
-     * height 0, and then the records of the whole column go to the region file. A chunk whose save stops between the
-     * two has its earlier column, or isn't saved. {@link #read} returns the records of one write.
-     */
+    /** Writes the sections first. A save that stops halfway leaves the earlier column, or a chunk that isn't saved. */
     public void write(int chunkX, int chunkZ, Map<RecordKey, byte[]> payloads, Predicate<RecordKey> replaced)
         throws IOException {
         int x = chunkX & IN_FILE_MASK;
@@ -209,18 +177,12 @@ public final class PalettizedFolder {
         });
     }
 
-    /** Writes the records of a whole column to its region file as {@link PalettizedFile#write} does. */
     public void writeColumn(int chunkX, int chunkZ, Map<RecordKey, byte[]> payloads, Predicate<RecordKey> replaced)
         throws IOException {
         writeColumns(Collections.singletonMap(new ChunkCoordIntPair(chunkX, chunkZ), payloads), replaced);
     }
 
-    /**
-     * Writes each column as {@link #writeColumn} does. The columns of one region file are one batch.
-     *
-     * @param columns the payloads of each column by the chunk's position
-     * @throws IOException if a file can't be written. The other files are written
-     */
+    /** Writes every file it can before it throws. */
     public void writeColumns(Map<ChunkCoordIntPair, Map<RecordKey, byte[]>> columns, Predicate<RecordKey> replaced)
         throws IOException {
         Map<FilePosition, List<ColumnWrite>> regions = new LinkedHashMap<>();
@@ -262,23 +224,13 @@ public final class PalettizedFolder {
         }
     }
 
-    /**
-     * Writes the records of one section to its zone file as {@link PalettizedFile#write} does, and deletes the other
-     * records of the section. The {@code sectionY} of each key is {@link #getSectionInZone}.
-     *
-     * @param sectionY the section's y in the world
-     */
+    /** Replaces the section. The {@code sectionY} of each key is {@link #getSectionInZone}. */
     public void writeSection(int sectionX, int sectionY, int sectionZ, Map<RecordKey, byte[]> payloads)
         throws IOException {
         writeSections(Collections.singletonMap(new ChunkPosition(sectionX, sectionY, sectionZ), payloads));
     }
 
-    /**
-     * Writes each section as {@link #writeSection} does. The sections of one zone file are one batch.
-     *
-     * @param sections the payloads of each section by its position, as in {@link #listSections}
-     * @throws IOException if a file can't be written. The other files are written
-     */
+    /** Writes every file it can before it throws. */
     public void writeSections(Map<ChunkPosition, Map<RecordKey, byte[]>> sections) throws IOException {
         Map<FilePosition, Map<Integer, ColumnSections>> zones = new LinkedHashMap<>();
         for (Map.Entry<ChunkPosition, Map<RecordKey, byte[]>> section : sections.entrySet()) {
@@ -312,18 +264,16 @@ public final class PalettizedFolder {
         writeFiles(zoneWrites);
     }
 
-    /** Returns the y in its zone of a section at {@code sectionY} in the world, from 0 to 31. */
+    /** Returns the section's y in its zone, from 0 to 31. */
     public static int getSectionInZone(int sectionY) {
         return sectionY & IN_FILE_MASK;
     }
 
-    /** Writes the payloads and the deletions of whole-column records to a region file at {@code x, z} in the file. */
     public static void writeColumn(PalettizedFile region, int x, int z, Map<RecordKey, byte[]> payloads,
         Predicate<RecordKey> replaced) throws IOException {
         region.write(x, z, selectPayloads(payloads, true), key -> key.isWholeColumn() && replaced.test(key));
     }
 
-    /** Writes the payloads and the deletions of section records to a zone file at {@code x, z} in the file. */
     public static void writeSections(PalettizedFile zone, int x, int z, Map<RecordKey, byte[]> payloads,
         Predicate<RecordKey> replaced) throws IOException {
         zone.write(x, z, selectPayloads(payloads, false), key -> !key.isWholeColumn() && replaced.test(key));
@@ -390,10 +340,7 @@ public final class PalettizedFolder {
         return file;
     }
 
-    /**
-     * Closes the unchanged files used longest ago when the open files of all folders need too much memory. Changed
-     * files stay open, because closing a changed file writes the index and waits for the disk.
-     */
+    /** Closes the unchanged files used longest ago. Closing a changed file writes the index and waits for the disk. */
     private static void limitOpenFiles() {
         final long MAX_BYTES = 1 << 25;
         // threads that read different files can close each other's files. Keep the files used last open
@@ -450,17 +397,13 @@ public final class PalettizedFolder {
         });
     }
 
-    /** Forces the changed files to disk. */
     public void flush() throws IOException {
         for (OpenFile opened : copyOpenFiles()) {
             opened.file.flush();
         }
     }
 
-    /**
-     * Forces the changed files to disk after a save of the world, compacts one file that is due, and compacts and
-     * closes the files that are no longer in use. A file that fails is logged, and stays in use.
-     */
+    /** Flushes the changed files, compacts one due file, and closes idle files. */
     public void finishSave() {
         List<OpenFile> open = copyOpenFiles();
         for (OpenFile opened : open) {
@@ -482,7 +425,7 @@ public final class PalettizedFolder {
         }
     }
 
-    /** Compacts every open file that needs a compaction, and closes every open file. A later use opens a file again. */
+    /** Compacts and closes every file. A later use opens a file again. */
     public void close() {
         // a new world can have the folder of a deleted world
         missingFiles.clear();
@@ -521,8 +464,7 @@ public final class PalettizedFolder {
         return files;
     }
 
-    // a chunk that has a column and doesn't have sections reads as air. Put the zone files first, because flush() and
-    // finishSave() force the files to disk in this order
+    // zone files first, for the same reason as in close()
     private synchronized List<OpenFile> copyOpenFiles() {
         return files.entrySet()
             .stream()
@@ -554,7 +496,6 @@ public final class PalettizedFolder {
         }
     }
 
-    /** Returns the position of each saved chunk of the dimension. */
     public List<ChunkCoordIntPair> listChunks() throws IOException {
         List<ChunkCoordIntPair> chunks = new ArrayList<>();
         for (FilePosition position : listFiles()) {
@@ -565,7 +506,6 @@ public final class PalettizedFolder {
         return chunks;
     }
 
-    /** Returns the position of each section that has a record. */
     public List<ChunkPosition> listSections() throws IOException {
         List<ChunkPosition> sections = new ArrayList<>();
         for (FilePosition position : listFiles()) {
@@ -594,12 +534,8 @@ public final class PalettizedFolder {
     }
 
     /**
-     * Copies the records of the given chunks from one file of the folder. A chunk without a record in the file is
-     * skipped.
-     *
      * @param target a file that doesn't exist or is empty
      * @return the number of chunks with a record in the file
-     * @throws IOException if a file can't be read or written, or a record of a given chunk is damaged
      */
     public int copyChunks(FilePosition position, Collection<ChunkCoordIntPair> chunks, Path target) throws IOException {
         int copiedChunks = 0;
@@ -658,7 +594,7 @@ public final class PalettizedFolder {
         return chunks;
     }
 
-    /** Runs the action as {@link #runOnFile} does, and closes the file again when the call opened the file. */
+    /** Closes the file again when this call opened the file. */
     private <T> T runOnListedFile(FilePosition position, T absent, FileAction<T> action) throws IOException {
         OpenFile open = findOpenFile(position);
         try {
@@ -691,14 +627,12 @@ public final class PalettizedFolder {
         void run(PalettizedFile file) throws IOException;
     }
 
-    /** The payloads of the sections of one column to write to a zone file, and the y in the zone of each section. */
     private static final class ColumnSections {
 
         final Map<RecordKey, byte[]> payloads = new LinkedHashMap<>();
         final Set<Integer> sectionsInZone = new HashSet<>();
     }
 
-    /** An open file with the number of finished saves at its last use and its last compaction. */
     private static final class OpenFile {
 
         final PalettizedFolder folder;
@@ -724,30 +658,18 @@ public final class PalettizedFolder {
         }
     }
 
-    /**
-     * The position of a region file, in regions of 32 by 32 chunks, or of a zone file, in zones of 32 chunks by 32
-     * sections by 32 chunks. A region has a {@code y} of 0.
-     */
+    /** The position of a region file or a zone file, in units of 32. A region has a {@code y} of 0. */
     @Desugar
     public record FilePosition(boolean isRegion, int x, int y, int z) {
 
         private static final String EXTENSION = ".palettized";
-        // matches:
-        // `z.0.0.0.palettized`
         // `z.-3.0.12.palettized`
-        // rejects:
-        // `z.0.0.0.palettized.tmp`
         private static final Pattern ZONE_NAME = Pattern
             .compile("z\\.(-?\\d+)\\.(-?\\d+)\\.(-?\\d+)" + Pattern.quote(EXTENSION));
-        // matches:
-        // `r.0.0.palettized`
         // `r.-3.12.palettized`
-        // rejects:
-        // `r.0.0.mca`
         private static final Pattern REGION_NAME = Pattern
             .compile("r\\.(-?\\d+)\\.(-?\\d+)" + Pattern.quote(EXTENSION));
 
-        /** Returns the region of a chunk. */
         public static FilePosition ofRegion(int chunkX, int chunkZ) {
             return new FilePosition(
                 true,
@@ -756,7 +678,6 @@ public final class PalettizedFolder {
                 chunkZ >> PalettizedFileFormat.SIDE_BITS);
         }
 
-        /** Returns the zone at {@code zoneY} of a chunk. */
         public static FilePosition ofZone(int chunkX, int zoneY, int chunkZ) {
             return new FilePosition(
                 false,
@@ -765,7 +686,6 @@ public final class PalettizedFolder {
                 chunkZ >> PalettizedFileFormat.SIDE_BITS);
         }
 
-        /** Returns the zone of a section at {@code sectionY} in the world. */
         public static FilePosition ofSection(int sectionX, int sectionY, int sectionZ) {
             return ofZone(sectionX, sectionY >> PalettizedFileFormat.SIDE_BITS, sectionZ);
         }
