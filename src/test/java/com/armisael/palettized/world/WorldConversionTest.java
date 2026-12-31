@@ -62,8 +62,9 @@ class WorldConversionTest {
     private static final int[][] CHUNK_POSITIONS = { { 0, 0 }, { 31, 31 }, { 0, 31 }, { 17, 5 } };
 
     /**
-     * A pass converts every chunk of every region folder, and deletes the folder's {@code .mca} files.
-     * A second pass finds no region files. The pass doesn't change a region file outside a folder named region.
+     * A pass converts every chunk of every region folder, and deletes the {@code .mca} files.
+     * A second pass finds no region files. The pass doesn't change a region file outside a folder named region. A file
+     * that can't be compacted converts too. A folder with the name of the compacted copy makes the compaction fail.
      */
     @Test
     void passConvertsEveryRegionFolder(@TempDir Path saveDirectory) throws IOException {
@@ -76,6 +77,7 @@ class WorldConversionTest {
         for (int i = 0; i < dimensions.length; i++) {
             originals.add(writeChunks(resolveRegionFile(saveDirectory.resolve(dimensions[i]), regions[i]), i));
         }
+        Files.createDirectories(saveDirectory.resolve("region/r.0.0.palettized.tmp/blocked"));
 
         WorldConversion.PassResult conversion = WorldConversion
             .convert(saveDirectory, MANAGERS, Collections.emptyList());
@@ -100,24 +102,45 @@ class WorldConversionTest {
     }
 
     /**
-     * When a file of a dimension can't be converted, the region files of the dimension stay, and the other
-     * dimensions convert. A folder with the name of the zone file makes the conversion fail.
+     * When a file can't be converted, the {@code .mca} files of every dimension stay, and the new files are deleted.
+     * The next pass starts over from the {@code .mca} files that are left, and deletes new files that a crash left. A
+     * folder with the name of the zone file makes the conversion fail.
      */
     @Test
     void failedFileKeepsTheRegionFiles(@TempDir Path saveDirectory) throws IOException {
         Path failing = saveDirectory.resolve("DIM-1");
-        writeChunks(resolveRegionFile(saveDirectory, new int[] { 0, 0 }), 0);
-        writeChunks(resolveRegionFile(failing, new int[] { 0, 0 }), 1);
-        writeChunks(resolveRegionFile(failing, new int[] { 1, 0 }), 2);
-        Files.createDirectories(failing.resolve("region/z.1.0.0.palettized/blocked"));
+        Path blockingFolder = failing.resolve("region/z.1.0.0.palettized");
+        Path leftover = failing.resolve("region/r.0.0.palettized");
+        Path[] regionFiles = { resolveRegionFile(saveDirectory, REGION), resolveRegionFile(failing, REGION),
+            resolveRegionFile(failing, new int[] { 1, 0 }) };
+        for (int i = 0; i < regionFiles.length; i++) {
+            writeChunks(regionFiles[i], i);
+        }
+        Files.createDirectories(blockingFolder);
 
+        WorldConversion.PassResult failed = WorldConversion.convert(saveDirectory, MANAGERS, Collections.emptyList());
+
+        assertEquals(1, failed.failedFiles());
+        for (Path regionFile : regionFiles) {
+            assertTrue(Files.exists(regionFile));
+        }
+        assertFalse(Files.exists(leftover));
+
+        Files.createFile(leftover);
+        List<NBTTagCompound> changed = writeChunks(regionFiles[0], regionFiles.length);
+        Files.delete(regionFiles[1]);
+        Files.delete(blockingFolder);
         WorldConversion.PassResult conversion = WorldConversion
             .convert(saveDirectory, MANAGERS, Collections.emptyList());
 
-        assertEquals(1, conversion.failedFiles());
-        assertFalse(Files.exists(resolveRegionFile(saveDirectory, new int[] { 0, 0 })));
-        assertTrue(Files.exists(failing.resolve("region/r.0.0.mca")));
-        assertTrue(Files.exists(failing.resolve("region/r.1.0.mca")));
+        assertEquals(0, conversion.failedFiles());
+        for (Path regionFile : regionFiles) {
+            assertFalse(Files.exists(regionFile));
+        }
+        assertFalse(Files.exists(leftover));
+        for (int chunk = 0; chunk < CHUNK_POSITIONS.length; chunk++) {
+            assertSameBlocks(changed.get(chunk), readChunk(saveDirectory, REGION, CHUNK_POSITIONS[chunk]));
+        }
     }
 
     /**

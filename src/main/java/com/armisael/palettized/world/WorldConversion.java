@@ -11,10 +11,8 @@ import java.nio.channels.FileChannel;
 import java.nio.file.FileVisitOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -26,6 +24,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -54,13 +53,18 @@ import com.armisael.palettized.worldformat.RecordKey;
 import com.armisael.palettized.worldformat.StoredRecord;
 import com.github.bsideup.jabel.Desugar;
 import com.google.common.io.ByteStreams;
+import com.google.common.util.concurrent.Uninterruptibles;
 
 /**
  * Converts each {@code .mca} file of a save into a region file and a zone file in the same folder. The {@code .mca}
- * files of a dimension are deleted once all of them are converted, except a file with a chunk that can't be read. When
- * a file fails, they stay, and the next pass converts only the chunks that the new files don't have.
+ * files are deleted once every dimension is converted, except a file with a chunk that can't be read. When a file
+ * fails, they stay, and the next pass starts over from them.
  */
 public final class WorldConversion {
+
+    // in the save directory during the first conversion of a save. When a pass finds it, the last pass didn't finish,
+    // and the Palettized files can be older than the `.mca` files
+    private static final String UNFINISHED_MARKER = "palettized-conversion-unfinished";
 
     // the loading screen reads this from the client thread
     @Nullable
@@ -70,10 +74,22 @@ public final class WorldConversion {
 
     /** A save directory that can't be listed counts as one failed file. */
     public static PassResult convert(Path saveDirectory, Set<String> managers, List<IChunkConverter> converters) {
+        Path marker = saveDirectory.resolve(UNFINISHED_MARKER);
+        try {
+            if (Files.exists(marker)) {
+                deletePalettizedFiles(saveDirectory);
+            } else if (findPalettizedFiles(saveDirectory).isEmpty()) {
+                // a retry deletes the Palettized files, so a save with finished files doesn't get a marker
+                Files.createFile(marker);
+            }
+        } catch (IOException | UncheckedIOException exception) {
+            return rejectDirectory(saveDirectory, exception);
+        }
         return runPass(
             saveDirectory,
             WorldConversion::isAnvilRegion,
-            (regionFile, tally) -> convertRegionFile(regionFile, managers, converters, tally));
+            (regionFile, tally) -> new RegionConversion(regionFile, managers, converters, tally).run(),
+            (regionFiles, tally) -> finishConversion(saveDirectory, regionFiles, tally));
     }
 
     /** Runs the converters on a world that is in Palettized's format already. */
@@ -81,18 +97,40 @@ public final class WorldConversion {
         return runPass(
             saveDirectory,
             WorldConversion::isPalettizedRegion,
-            (regionFile, tally) -> convertSavedRegion(regionFile, converters, tally));
+            (regionFile, tally) -> convertSavedRegion(regionFile, converters, tally),
+            (regionFiles, tally) -> {});
     }
 
-    private static PassResult runPass(Path saveDirectory, Predicate<String> isRegionName, FileConversion conversion) {
+    /**
+     * Call only when the save is in Palettized's format. A marker that an earlier failed conversion left would make a
+     * later {@link #convert} delete the save's Palettized files.
+     */
+    static void deleteMarker(Path saveDirectory) {
+        Path marker = saveDirectory.resolve(UNFINISHED_MARKER);
+        try {
+            Files.deleteIfExists(marker);
+        } catch (IOException exception) {
+            Palettized.LOG.warn("pass.marker.failed file={}", marker, exception);
+        }
+    }
+
+    private static void deletePalettizedFiles(Path saveDirectory) throws IOException {
+        for (Path palettizedFile : findPalettizedFiles(saveDirectory)) {
+            Files.delete(palettizedFile);
+        }
+    }
+
+    private static List<Path> findPalettizedFiles(Path saveDirectory) throws IOException {
+        return findRegionFiles(saveDirectory, fileName -> FilePosition.parse(fileName) != null);
+    }
+
+    private static PassResult runPass(Path saveDirectory, Predicate<String> isRegionName, FileConversion conversion,
+        BiConsumer<List<Path>, Tally> finish) {
         List<Path> regionFiles;
         try {
             regionFiles = findRegionFiles(saveDirectory, isRegionName);
         } catch (IOException | UncheckedIOException exception) {
-            Palettized.LOG.error("pass.directory.unreadable directory={}", saveDirectory, exception);
-            Tally tally = new Tally();
-            tally.failedFiles.incrementAndGet();
-            return tally.toResult(0);
+            return rejectDirectory(saveDirectory, exception);
         }
         Palettized.LOG.info("pass.start regionFiles={}", regionFiles.size());
         long startNanos = System.nanoTime();
@@ -100,6 +138,7 @@ public final class WorldConversion {
         runningPass = new RunningPass(tally, regionFiles.size(), startNanos);
         try {
             convertRegionFiles(regionFiles, conversion, tally);
+            finish.accept(regionFiles, tally);
         } finally {
             runningPass = null;
         }
@@ -114,6 +153,13 @@ public final class WorldConversion {
             result.failedFiles(),
             TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startNanos));
         return result;
+    }
+
+    private static PassResult rejectDirectory(Path saveDirectory, Exception exception) {
+        Palettized.LOG.error("pass.directory.unreadable directory={}", saveDirectory, exception);
+        Tally tally = new Tally();
+        tally.failedFiles.incrementAndGet();
+        return tally.toResult(0);
     }
 
     @Nullable
@@ -135,10 +181,6 @@ public final class WorldConversion {
             Runtime.getRuntime()
                 .availableProcessors(),
             WorldConversion::createThread);
-        for (Path regionFile : regionFiles) {
-            tally.unconvertedFiles.computeIfAbsent(regionFile.getParent(), folder -> new AtomicInteger())
-                .incrementAndGet();
-        }
         List<Future<?>> tasks = new ArrayList<>();
         for (Path regionFile : regionFiles) {
             tasks.add(pool.submit(() -> {
@@ -221,13 +263,35 @@ public final class WorldConversion {
         }
     }
 
-    private static void convertRegionFile(Path regionFile, Set<String> managers, List<IChunkConverter> converters,
-        Tally tally) throws IOException {
-        new RegionConversion(regionFile, managers, converters, tally).run();
-        // a failed file never counts as converted, so the old files of the folder stay
-        if (tally.unconvertedFiles.get(regionFile.getParent())
-            .decrementAndGet() == 0) {
-            deleteOldFiles(regionFile.getParent(), tally.filesWithUnreadableChunks);
+    private static void finishConversion(Path saveDirectory, List<Path> regionFiles, Tally tally) {
+        Path marker = saveDirectory.resolve(UNFINISHED_MARKER);
+        if (tally.failedFiles.get() > 0) {
+            if (Files.exists(marker)) {
+                try {
+                    // the new files can have filled the disk
+                    deletePalettizedFiles(saveDirectory);
+                } catch (IOException | UncheckedIOException exception) {
+                    Palettized.LOG.warn("pass.cleanup.failed directory={}", saveDirectory, exception);
+                }
+            }
+            return;
+        }
+        try {
+            Files.deleteIfExists(marker);
+        } catch (IOException exception) {
+            tally.failedFiles.incrementAndGet();
+            Palettized.LOG.error("pass.marker.failed file={}", marker, exception);
+            return;
+        }
+        for (Path regionFile : regionFiles) {
+            if (tally.filesWithUnreadableChunks.contains(regionFile)) {
+                continue;
+            }
+            try {
+                Files.delete(regionFile);
+            } catch (IOException exception) {
+                Palettized.LOG.warn("pass.delete.failed file={}", regionFile, exception);
+            }
         }
     }
 
@@ -268,18 +332,6 @@ public final class WorldConversion {
         }
     }
 
-    private static void deleteOldFiles(Path folder, Set<Path> keptFiles) throws IOException {
-        List<Path> paths;
-        try (Stream<Path> found = Files.list(folder)) {
-            paths = found
-                .filter(path -> isRegionFile(path, WorldConversion::isAnvilRegion) && !keptFiles.contains(path))
-                .collect(Collectors.toList());
-        }
-        for (Path path : paths) {
-            Files.delete(path);
-        }
-    }
-
     @Desugar
     public record PassResult(int regionFiles, long convertedChunks, long unreadableChunks, int failedFiles) {}
 
@@ -317,8 +369,8 @@ public final class WorldConversion {
         private final Path regionFile;
         private final int chunkX;
         private final int chunkZ;
-        private final Target columns;
-        private final Target sections;
+        private final Path columns;
+        private final Path sections;
         private final Set<String> managers;
         private final List<IChunkConverter> converters;
         private final Tally tally;
@@ -337,26 +389,22 @@ public final class WorldConversion {
             Path folder = regionFile.getParent();
             this.chunkX = Integer.parseInt(name.group(1)) * CHUNKS_PER_SIDE;
             this.chunkZ = Integer.parseInt(name.group(2)) * CHUNKS_PER_SIDE;
-            this.columns = new Target(
-                folder.resolve(
-                    FilePosition.ofRegion(chunkX, chunkZ)
-                        .toFileName()));
-            this.sections = new Target(
-                folder.resolve(
-                    FilePosition.ofZone(chunkX, 0, chunkZ)
-                        .toFileName()));
+            this.columns = folder.resolve(
+                FilePosition.ofRegion(chunkX, chunkZ)
+                    .toFileName());
+            this.sections = folder.resolve(
+                FilePosition.ofZone(chunkX, 0, chunkZ)
+                    .toFileName());
             this.managers = managers;
             this.converters = converters;
             this.tally = tally;
         }
 
         /**
-         * Palettized's files exist already after an interrupted pass, or when the world ran without Palettized for a
-         * while and the game generated the chunks again as {@code .mca}. Their chunks stay, and only missing chunks are
-         * added.
+         * Palettized's files exist already when the world ran without Palettized for a while and the game generated the
+         * chunks again as {@code .mca}. Their chunks stay, and only missing chunks are added.
          */
         void run() throws IOException {
-            Files.createDirectories(columns.path.getParent());
             int convertedChunks;
             try (FileChannel source = FileChannel.open(regionFile, StandardOpenOption.READ)) {
                 if (source.size() < HEADER_SECTORS * SECTOR_BYTES) {
@@ -364,24 +412,19 @@ public final class WorldConversion {
                 }
                 readFully(source, 0, SECTOR_BYTES).asIntBuffer()
                     .get(locations);
-                columns.prepare();
-                sections.prepare();
                 convertedChunks = writeFiles(source);
             }
             if (convertedChunks > 0) {
                 checkFiles();
             }
-            // the zone file first, because a chunk in the region file counts as converted
-            sections.finish(convertedChunks > 0);
-            columns.finish(convertedChunks > 0);
             tally.convertedChunks.add(convertedChunks);
         }
 
         private int writeFiles(FileChannel source) throws IOException {
             int convertedChunks = 0;
             int keptChunks = 0;
-            try (PalettizedFile region = PalettizedFile.open(columns.written, false, managers);
-                PalettizedFile zone = PalettizedFile.open(sections.written, true, managers)) {
+            try (PalettizedFile region = PalettizedFile.open(columns, false, managers);
+                PalettizedFile zone = PalettizedFile.open(sections, true, managers)) {
                 for (int chunk = 0; chunk < CHUNKS; chunk++) {
                     int x = chunk % CHUNKS_PER_SIDE;
                     int z = chunk / CHUNKS_PER_SIDE;
@@ -397,13 +440,32 @@ public final class WorldConversion {
                         convertedChunks++;
                     }
                 }
-                zone.compact(false);
-                region.compact(false);
+                compactWithRetries(zone, sections);
+                compactWithRetries(region, columns);
             }
             if (keptChunks > 0) {
-                Palettized.LOG.warn("pass.chunks.kept file={} chunks={}", columns.path, keptChunks);
+                Palettized.LOG.warn("pass.chunks.kept file={} chunks={}", columns, keptChunks);
             }
             return convertedChunks;
+        }
+
+        // on Windows, a compacted copy can't replace a file that another program has open. Try again, and keep the
+        // uncompacted file after the last attempt, because it has the same records
+        private static void compactWithRetries(PalettizedFile file, Path filePath) {
+            final int MAX_ATTEMPTS = 5;
+            final long RETRY_MILLISECONDS = 100;
+            for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+                try {
+                    file.compact(false);
+                    return;
+                } catch (IOException exception) {
+                    if (attempt == MAX_ATTEMPTS) {
+                        Palettized.LOG.warn("pass.compaction.failed file={}", filePath, exception);
+                    } else {
+                        Uninterruptibles.sleepUninterruptibly(RETRY_MILLISECONDS, TimeUnit.MILLISECONDS);
+                    }
+                }
+            }
         }
 
         /**
@@ -540,8 +602,8 @@ public final class WorldConversion {
         }
 
         private void checkFiles() throws IOException {
-            try (PalettizedFile region = PalettizedFile.open(columns.written, false, managers);
-                PalettizedFile zone = PalettizedFile.open(sections.written, true, managers)) {
+            try (PalettizedFile region = PalettizedFile.open(columns, false, managers);
+                PalettizedFile zone = PalettizedFile.open(sections, true, managers)) {
                 for (int chunk = 0; chunk < CHUNKS; chunk++) {
                     if (records[chunk] == 0) {
                         continue;
@@ -554,7 +616,7 @@ public final class WorldConversion {
                         throw new IOException(
                             "Chunk " + chunk
                                 + " of "
-                                + columns.path
+                                + columns
                                 + " has "
                                 + read.size()
                                 + " records (expected "
@@ -578,37 +640,6 @@ public final class WorldConversion {
             buffer.flip();
             return buffer;
         }
-
-        /** A new file is written under a temporary name until it is checked. */
-        private static final class Target {
-
-            final Path path;
-            final Path written;
-            private final boolean exists;
-
-            Target(Path path) {
-                this.path = path;
-                this.exists = Files.exists(path);
-                this.written = exists ? path : path.resolveSibling(path.getFileName() + ".tmp");
-            }
-
-            void prepare() throws IOException {
-                if (!exists) {
-                    Files.deleteIfExists(written);
-                }
-            }
-
-            void finish(boolean isKept) throws IOException {
-                if (exists) {
-                    return;
-                }
-                if (isKept) {
-                    Files.move(written, path, StandardCopyOption.ATOMIC_MOVE);
-                } else {
-                    Files.deleteIfExists(written);
-                }
-            }
-        }
     }
 
     private static final class Tally {
@@ -618,8 +649,6 @@ public final class WorldConversion {
         final LongAdder convertedChunks = new LongAdder();
         final LongAdder unreadableChunks = new LongAdder();
         final Set<Path> filesWithUnreadableChunks = ConcurrentHashMap.newKeySet();
-        // by folder
-        final Map<Path, AtomicInteger> unconvertedFiles = new HashMap<>();
 
         PassResult toResult(int regionFiles) {
             return new PassResult(regionFiles, convertedChunks.sum(), unreadableChunks.sum(), failedFiles.get());

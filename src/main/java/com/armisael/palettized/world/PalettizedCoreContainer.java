@@ -90,6 +90,9 @@ public class PalettizedCoreContainer extends DummyModContainer implements WorldA
     // a new world doesn't have a level.dat to read, and the game saves the new world's chunks in Palettized files
     @Override
     public NBTTagCompound getDataForWriting(SaveHandler handler, WorldInfo info) {
+        WorldConversion.deleteMarker(
+            handler.getWorldDirectory()
+                .toPath());
         NBTTagCompound tag = new NBTTagCompound();
         tag.setString(FORMAT_TAG, SIGNATURE);
         tag.setTag(SAVED_VALUES_TAG, SavedValueNumbers.writeTable());
