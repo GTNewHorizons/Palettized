@@ -62,8 +62,7 @@ public final class ChunkStorage {
     // the positions of chunks whose file couldn't be read. The game generates such a chunk again, and a save of the
     // generated chunk would replace the chunk in the file
     private final Set<Long> unreadChunks = ConcurrentHashMap.newKeySet();
-    // the newest save of each chunk whose file couldn't be written, such as while another program has the file open.
-    // The game doesn't save a chunk again until the chunk changes
+    // the game doesn't save a chunk again until the chunk changes, so failed saves wait here for a retry
     private final Map<Long, NBTTagCompound> failedSaves = new ConcurrentHashMap<>();
 
     /** Use {@link #of} while a world is loaded. */
@@ -108,10 +107,9 @@ public final class ChunkStorage {
     @Nullable
     public NBTTagCompound loadChunk(int chunkX, int chunkZ) throws IOException {
         long position = ChunkCoordIntPair.chunkXZ2Int(chunkX, chunkZ);
-        NBTTagCompound failedSave = failedSaves.get(position);
+        NBTTagCompound failedSave = copyFailedSave(position);
         if (failedSave != null) {
-            // the game can change the NBT of a loaded chunk, and a retry reads `failedSaves` on another thread
-            return (NBTTagCompound) failedSave.copy();
+            return failedSave;
         }
         try {
             NBTTagCompound chunkTag = mergeRecords(chunkX, chunkZ, palettizedFolder.read(chunkX, chunkZ));
@@ -135,9 +133,25 @@ public final class ChunkStorage {
      */
     @Nullable
     public NBTTagCompound readChunk(int chunkX, int chunkZ) throws IOException {
-        NBTTagCompound failedSave = failedSaves.get(ChunkCoordIntPair.chunkXZ2Int(chunkX, chunkZ));
-        return failedSave != null ? (NBTTagCompound) failedSave.copy()
-            : mergeRecords(chunkX, chunkZ, palettizedFolder.read(chunkX, chunkZ));
+        NBTTagCompound failedSave = copyFailedSave(ChunkCoordIntPair.chunkXZ2Int(chunkX, chunkZ));
+        return failedSave != null ? failedSave : mergeRecords(chunkX, chunkZ, palettizedFolder.read(chunkX, chunkZ));
+    }
+
+    @Nullable
+    private NBTTagCompound copyFailedSave(long position) {
+        NBTTagCompound failedSave = failedSaves.get(position);
+        try {
+            return failedSave != null ? (NBTTagCompound) failedSave.copy() : null;
+        } catch (RuntimeException exception) {
+            // the game can change an item's compound during copy()
+            Palettized.LOG.error(
+                "chunk.save.copy.failed folder={} chunkX={} chunkZ={}",
+                dimensionFolder,
+                (int) position,
+                (int) (position >> Integer.SIZE),
+                exception);
+            return null;
+        }
     }
 
     @Nullable
@@ -181,9 +195,9 @@ public final class ChunkStorage {
 
     /**
      * Appends the records of the chunk that changed. The sections above the height of the world stay as they are. A
-     * chunk whose file can't be written is kept in memory, and {@link #retryFailedSaves} writes it later.
+     * chunk that can't be written is kept in memory, and {@link #retryFailedSaves} writes it later.
      *
-     * @throws IOException if too many chunks wait for their file
+     * @throws IOException if too many chunks wait for a retry
      */
     public void writeChunk(int chunkX, int chunkZ, NBTTagCompound chunkTag) throws IOException {
         final int MAX_FAILED_SAVES = 1024;
@@ -199,7 +213,7 @@ public final class ChunkStorage {
             try {
                 appendChunk(chunkX, chunkZ, chunkTag);
                 failedSaves.remove(position);
-            } catch (IOException exception) {
+            } catch (IOException | RuntimeException exception) {
                 if (failedSaves.size() >= MAX_FAILED_SAVES && !failedSaves.containsKey(position)) {
                     throw exception;
                 }
@@ -210,8 +224,8 @@ public final class ChunkStorage {
                     chunkX,
                     chunkZ,
                     exception);
-                // ItemStack.writeToNBT() doesn't copy the compound of the item, so the game can change the NBT. When
-                // the game changes a compound during copy(), copy() throws, and the first put() keeps the save
+                // the NBT shares item compounds with the game, so appendChunk() and copy() can throw unchecked
+                // exceptions. The first put() is for a copy() that throws
                 failedSaves.put(position, (NBTTagCompound) chunkTag.copy());
             }
         }
@@ -428,8 +442,7 @@ public final class ChunkStorage {
                     appendChunk(chunkX, chunkZ, chunkTag);
                     failedSaves.remove(position);
                 } catch (IOException | RuntimeException exception) {
-                    // when writeChunk() couldn't copy the NBT, the game can change an item's compound during the retry.
-                    // The NBT classes then throw unchecked exceptions. Keep the save, and retry the other chunks
+                    // unchecked when the game changes an item's compound during the retry
                     Palettized.LOG.error(
                         "chunk.retry.failed folder={} chunkX={} chunkZ={}",
                         dimensionFolder,

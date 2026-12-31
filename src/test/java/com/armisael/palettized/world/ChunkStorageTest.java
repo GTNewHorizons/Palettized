@@ -78,7 +78,6 @@ class ChunkStorageTest {
         assertEquals("new", readContent(storage.loadChunk(1, 0)));
     }
 
-    /** The game saves an unchanged chunk only once, so a save that fails is written when the file is free again. */
     @Test
     void failedSaveIsWrittenLater() throws IOException {
         Path file = folder.resolve("region/r.0.0.palettized");
@@ -100,6 +99,16 @@ class ChunkStorageTest {
 
         assertEquals("second", readContent(storage.loadChunk(0, 0)));
         assertTrue(Files.isRegularFile(file));
+
+        // stands in for a tag that the game removes during a write
+        NBTTagCompound changing = createChunk("third");
+        NBTTagCompound changingLevel = changing.getCompoundTag("Level");
+        changingLevel.setTag("removed", null);
+        assertThrows(NullPointerException.class, () -> storage.writeChunk(0, 0, changing));
+        assertEquals("second", readContent(storage.loadChunk(0, 0)));
+        changingLevel.removeTag("removed");
+        ChunkStorage.closeAll();
+        assertEquals("third", readContent(storage.loadChunk(0, 0)));
     }
 
     /**
