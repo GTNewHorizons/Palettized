@@ -93,11 +93,6 @@ public final class PalettizedFolder {
         });
     }
 
-    public List<StoredRecord> readColumn(int chunkX, int chunkZ) throws IOException {
-        ChunkCoordIntPair column = new ChunkCoordIntPair(chunkX, chunkZ);
-        return readColumns(Collections.singletonList(column)).getOrDefault(column, Collections.emptyList());
-    }
-
     /** A column that isn't saved has no entry. */
     public Map<ChunkCoordIntPair, List<StoredRecord>> readColumns(Collection<ChunkCoordIntPair> columns)
         throws IOException {
@@ -108,13 +103,7 @@ public final class PalettizedFolder {
             PalettizedFile::readColumns);
     }
 
-    /** The {@code sectionY} of each key is {@link #getSectionInZone}. */
-    public List<StoredRecord> readSection(int sectionX, int sectionY, int sectionZ) throws IOException {
-        ChunkPosition section = new ChunkPosition(sectionX, sectionY, sectionZ);
-        return readSections(Collections.singletonList(section)).getOrDefault(section, Collections.emptyList());
-    }
-
-    /** A section without a record has no entry. */
+    /** A section without a record has no entry. The {@code sectionY} of each key is {@link #getSectionInZone}. */
     public Map<ChunkPosition, List<StoredRecord>> readSections(Collection<ChunkPosition> sections) throws IOException {
         return readByFile(
             sections,
@@ -177,11 +166,6 @@ public final class PalettizedFolder {
         });
     }
 
-    public void writeColumn(int chunkX, int chunkZ, Map<RecordKey, byte[]> payloads, Predicate<RecordKey> replaced)
-        throws IOException {
-        writeColumns(Collections.singletonMap(new ChunkCoordIntPair(chunkX, chunkZ), payloads), replaced);
-    }
-
     /** Writes every file it can before it throws. */
     public void writeColumns(Map<ChunkCoordIntPair, Map<RecordKey, byte[]>> columns, Predicate<RecordKey> replaced)
         throws IOException {
@@ -224,13 +208,10 @@ public final class PalettizedFolder {
         }
     }
 
-    /** Replaces the section. The {@code sectionY} of each key is {@link #getSectionInZone}. */
-    public void writeSection(int sectionX, int sectionY, int sectionZ, Map<RecordKey, byte[]> payloads)
-        throws IOException {
-        writeSections(Collections.singletonMap(new ChunkPosition(sectionX, sectionY, sectionZ), payloads));
-    }
-
-    /** Writes every file it can before it throws. */
+    /**
+     * Replaces each section, and writes every file it can before it throws. The {@code sectionY} of each key is
+     * {@link #getSectionInZone}.
+     */
     public void writeSections(Map<ChunkPosition, Map<RecordKey, byte[]>> sections) throws IOException {
         Map<FilePosition, Map<Integer, ColumnSections>> zones = new LinkedHashMap<>();
         for (Map.Entry<ChunkPosition, Map<RecordKey, byte[]>> section : sections.entrySet()) {

@@ -1,6 +1,5 @@
 package com.armisael.palettized.section;
 
-import static com.armisael.palettized.api.TestArrays.readValues;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -15,8 +14,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-
-import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 
 /** Checks that {@link EndlessIdsFormat} reads back what it writes, and reads EndlessIDs' layout. */
 class EndlessIdsFormatTest {
@@ -54,9 +51,7 @@ class EndlessIdsFormatTest {
     void readBackHasTheValuesWritten(EndlessIdsFormat format, int maxValue, Form form) {
         int[] values = generateValues(format, maxValue);
 
-        PalettizedArray<?> read = form.writeAndRead(format, PalettizedArray.copyOf(values, null));
-
-        assertArrayEquals(values, readValues(read, IPalettizedSection.SIZE));
+        assertArrayEquals(values, form.writeAndRead(format, values));
     }
 
     /** Reads one block in the layout of EndlessIDs, with a block ID of 0x123456 and metadata 0x789A at index 1. */
@@ -87,18 +82,11 @@ class EndlessIdsFormatTest {
         sectionTag.setByteArray("Data1High", data1High);
         sectionTag.setByteArray("Data2", data2);
 
-        assertEquals(
-            0x123456,
-            EndlessIdsFormat.BLOCK_IDS.readNbt(sectionTag)
-                .get(INDEX));
-        assertEquals(
-            0x789A,
-            EndlessIdsFormat.METADATA.readNbt(sectionTag)
-                .get(INDEX));
-        assertEquals(
-            0,
-            EndlessIdsFormat.BLOCK_IDS.readNbt(sectionTag)
-                .get(0));
+        int[] blockIds = TestSections.readEndlessIdsValues(EndlessIdsFormat.BLOCK_IDS, sectionTag);
+        int[] metadata = TestSections.readEndlessIdsValues(EndlessIdsFormat.METADATA, sectionTag);
+        assertEquals(0x123456, blockIds[INDEX]);
+        assertEquals(0x789A, metadata[INDEX]);
+        assertEquals(0, blockIds[0]);
     }
 
     private static int[] generateValues(EndlessIdsFormat format, int maxValue) {
@@ -111,34 +99,35 @@ class EndlessIdsFormatTest {
         return values;
     }
 
-    /** The forms that {@link EndlessIdsFormat} writes: section NBT and a packet. */
+    /** The forms that {@link EndlessIdsFormat} reads: section NBT and a packet. */
     enum Form {
 
         NBT {
 
             @Override
-            PalettizedArray<?> writeAndRead(EndlessIdsFormat format, PalettizedArray<?> array) {
+            int[] writeAndRead(EndlessIdsFormat format, int[] values) {
                 NBTTagCompound sectionTag = new NBTTagCompound();
-                format.writeNbt(array, sectionTag);
-                return format.readNbt(sectionTag);
+                TestSections.writeEndlessIdsValues(format, values, sectionTag);
+                return TestSections.readEndlessIdsValues(format, sectionTag);
             }
         },
         PACKET {
 
-            /** Returns the array read back from a packet, and checks that the read ends where the write ended. */
+            /** Returns the values read back from a packet, and checks that the read ends where the write ended. */
             @Override
-            PalettizedArray<?> writeAndRead(EndlessIdsFormat format, PalettizedArray<?> array) {
+            int[] writeAndRead(EndlessIdsFormat format, int[] values) {
                 final int BUFFER_BYTES = 4 * IPalettizedSection.SIZE;
                 ByteBuffer buffer = ByteBuffer.allocate(BUFFER_BYTES);
-                int flag = format.writePacket(array, buffer);
+                format.writePacket(values, buffer);
                 int written = buffer.position();
                 buffer.flip();
-                PalettizedArray<?> read = format.readPacket(buffer, flag);
+                int[] read = new int[IPalettizedSection.SIZE];
+                format.readPacket(buffer, buffer.get(), read);
                 assertEquals(written, buffer.position());
                 return read;
             }
         };
 
-        abstract PalettizedArray<?> writeAndRead(EndlessIdsFormat format, PalettizedArray<?> array);
+        abstract int[] writeAndRead(EndlessIdsFormat format, int[] values);
     }
 }

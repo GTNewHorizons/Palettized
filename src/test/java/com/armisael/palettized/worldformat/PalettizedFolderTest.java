@@ -70,11 +70,10 @@ class PalettizedFolderTest {
         for (int i = 0; i < CHUNKS.length; i++) {
             assertFalse(palettizedFolder.hasChunk(CHUNKS[i][0], CHUNKS[i][1]));
             save(CHUNKS[i], new byte[] { (byte) i });
-            palettizedFolder.writeSection(
-                CHUNKS[i][0],
-                0,
-                CHUNKS[i][1],
-                Collections.singletonMap(RecordKey.createTerrain(0), new byte[] { (byte) i }));
+            palettizedFolder.writeSections(
+                Collections.singletonMap(
+                    new ChunkPosition(CHUNKS[i][0], 0, CHUNKS[i][1]),
+                    Collections.singletonMap(RecordKey.createTerrain(0), new byte[] { (byte) i })));
         }
         palettizedFolder.close();
         List<FileTime> zoneTimes = listModifiedTimes("z.");
@@ -115,18 +114,14 @@ class PalettizedFolderTest {
         sections.put(belowBorder, Collections.singletonMap(RecordKey.createTerrain(31), new byte[] { 7 }));
         PalettizedFolder separate = new PalettizedFolder(folder.resolve("separate"), Collections.emptySet());
         for (PalettizedFolder each : Arrays.asList(palettizedFolder, separate)) {
-            each.writeSection(replaced.chunkPosX, replaced.chunkPosY, replaced.chunkPosZ, earlier);
-            each.writeSection(
-                kept.chunkPosX,
-                kept.chunkPosY,
-                kept.chunkPosZ,
-                Collections.singletonMap(RecordKey.createTerrain(4), new byte[] { 6 }));
+            each.writeSections(Collections.singletonMap(replaced, earlier));
+            each.writeSections(
+                Collections.singletonMap(kept, Collections.singletonMap(RecordKey.createTerrain(4), new byte[] { 6 })));
         }
 
         palettizedFolder.writeSections(sections);
         for (Map.Entry<ChunkPosition, Map<RecordKey, byte[]>> section : sections.entrySet()) {
-            ChunkPosition position = section.getKey();
-            separate.writeSection(position.chunkPosX, position.chunkPosY, position.chunkPosZ, section.getValue());
+            separate.writeSections(Collections.singletonMap(section.getKey(), section.getValue()));
         }
 
         String zone = "z.0.1.2.palettized";
@@ -141,7 +136,8 @@ class PalettizedFolderTest {
         assertEquals(Collections.singletonList(RecordKey.createTerrain(31)), readSectionKeys(belowBorder.chunkPosY));
         assertArrayEquals(
             new byte[] { 4 },
-            palettizedFolder.readSection(otherColumn.chunkPosX, otherColumn.chunkPosY, otherColumn.chunkPosZ)
+            palettizedFolder.readSections(Collections.singletonList(otherColumn))
+                .get(otherColumn)
                 .get(0)
                 .decompress());
         palettizedFolder.close();
@@ -294,7 +290,7 @@ class PalettizedFolderTest {
 
         palettizedFolder.writeColumns(columns, key -> true);
         for (Map.Entry<ChunkCoordIntPair, Map<RecordKey, byte[]>> column : columns.entrySet()) {
-            separate.writeColumn(column.getKey().chunkXPos, column.getKey().chunkZPos, column.getValue(), key -> true);
+            separate.writeColumns(Collections.singletonMap(column.getKey(), column.getValue()), key -> true);
         }
         List<ChunkCoordIntPair> requested = new ArrayList<>(saved);
         // a column without a record in a file that exists, and one in a file that doesn't exist
@@ -327,7 +323,9 @@ class PalettizedFolderTest {
     }
 
     private List<RecordKey> readSectionKeys(int sectionY) throws IOException {
-        return palettizedFolder.readSection(5, sectionY, 70)
+        ChunkPosition section = new ChunkPosition(5, sectionY, 70);
+        return palettizedFolder.readSections(Collections.singletonList(section))
+            .getOrDefault(section, Collections.emptyList())
             .stream()
             .map(StoredRecord::key)
             .collect(Collectors.toList());

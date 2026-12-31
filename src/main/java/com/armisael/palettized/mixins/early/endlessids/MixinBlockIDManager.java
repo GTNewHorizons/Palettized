@@ -12,7 +12,10 @@ import org.spongepowered.asm.mixin.Overwrite;
 import com.armisael.palettized.section.EndlessIdsFormat;
 import com.falsepattern.endlessids.managers.BlockIDManager;
 
-/** ChunkAPI doesn't call this manager with Palettized loaded, but HydroEnergy calls it for its own chunk packets. */
+/**
+ * ChunkAPI doesn't call this manager with Palettized loaded, but other mods can, such as HydroEnergy for its own chunk
+ * packets. The manager's methods that only read a section work without an overwrite.
+ */
 @Mixin(value = BlockIDManager.class, remap = false)
 public abstract class MixinBlockIDManager {
 
@@ -21,8 +24,17 @@ public abstract class MixinBlockIDManager {
      * @reason The state palette replaces EndlessIDs' arrays
      */
     @Overwrite
-    public void writeToBuffer(Chunk chunk, int subChunkMask, boolean forceUpdate, ByteBuffer data) {
-        EndlessIdsFormat.BLOCK_IDS.writeChunkPacket(chunk, subChunkMask, data);
+    public void writeToBuffer(Chunk chunk, ExtendedBlockStorage section, ByteBuffer data) {
+        EndlessIdsFormat.BLOCK_IDS.writeSectionPacket(section, data);
+    }
+
+    /**
+     * @author Palettized
+     * @reason The state palette replaces EndlessIDs' arrays
+     */
+    @Overwrite
+    public void readFromBuffer(Chunk chunk, ExtendedBlockStorage section, ByteBuffer data) {
+        EndlessIdsFormat.BLOCK_IDS.readSectionPacket(section, data);
     }
 
     /**
@@ -32,33 +44,6 @@ public abstract class MixinBlockIDManager {
     @Overwrite
     public void readFromBuffer(Chunk chunk, int subChunkMask, boolean forceUpdate, ByteBuffer buffer) {
         EndlessIdsFormat.BLOCK_IDS.readChunkPacket(chunk, subChunkMask, buffer);
-    }
-
-    /**
-     * @author Palettized
-     * @reason The state palette replaces EndlessIDs' arrays
-     */
-    @Overwrite
-    public void writeToBuffer(Chunk chunk, ExtendedBlockStorage section, ByteBuffer data) {
-        EndlessIdsFormat.BLOCK_IDS.writeCubePacket(section, data);
-    }
-
-    /**
-     * @author Palettized
-     * @reason The state palette replaces EndlessIDs' arrays
-     */
-    @Overwrite
-    public void readFromBuffer(Chunk chunk, ExtendedBlockStorage section, ByteBuffer data) {
-        EndlessIdsFormat.BLOCK_IDS.readCubePacket(section, data);
-    }
-
-    /**
-     * @author Palettized
-     * @reason The state palette replaces EndlessIDs' arrays
-     */
-    @Overwrite
-    public void writeSubChunkToNBT(Chunk chunk, ExtendedBlockStorage section, NBTTagCompound nbt) {
-        EndlessIdsFormat.BLOCK_IDS.writeNbt(section, nbt);
     }
 
     /**
@@ -76,6 +61,6 @@ public abstract class MixinBlockIDManager {
      */
     @Overwrite
     public void cloneSubChunk(Chunk fromChunk, ExtendedBlockStorage from, ExtendedBlockStorage to) {
-        EndlessIdsFormat.BLOCK_IDS.copySection(from, to);
+        EndlessIdsFormat.copySection(from, to);
     }
 }

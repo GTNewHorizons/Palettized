@@ -12,6 +12,7 @@ import com.gtnewhorizon.gtnhlib.datastructs.palette.PalettizedArray;
 /** Generates the values and the saved tags of sections for tests. */
 public final class TestSections {
 
+    private static final int NIBBLE_BITS = 4;
     public static final int MAX_BLOCK_ID = 0xFFFFFF;
     public static final int MAX_METADATA = 0xFFFF;
 
@@ -90,15 +91,44 @@ public final class TestSections {
         NBTTagCompound sectionTag = new NBTTagCompound();
         sectionTag.setByte("Y", (byte) y);
         sectionTag.setByteArray("BlockLight", new byte[LIGHT_BYTES]);
-        EndlessIdsFormat.BLOCK_IDS.writeNbt(PalettizedArray.copyOf(blockIds, null), sectionTag);
-        EndlessIdsFormat.METADATA.writeNbt(PalettizedArray.copyOf(metadata, null), sectionTag);
+        writeEndlessIdsValues(EndlessIdsFormat.BLOCK_IDS, blockIds, sectionTag);
+        writeEndlessIdsValues(EndlessIdsFormat.METADATA, metadata, sectionTag);
         return sectionTag;
+    }
+
+    public static void writeEndlessIdsValues(EndlessIdsFormat format, int[] values, NBTTagCompound sectionTag) {
+        if (format == EndlessIdsFormat.BLOCK_IDS) {
+            setLayer(sectionTag, "Blocks", values, 0, Byte.SIZE);
+            setLayer(sectionTag, "Add", values, 8, NIBBLE_BITS);
+            setLayer(sectionTag, "BlocksB2Hi", values, 12, NIBBLE_BITS);
+            setLayer(sectionTag, "BlocksB3", values, 16, Byte.SIZE);
+        } else {
+            setLayer(sectionTag, "Data", values, 0, NIBBLE_BITS);
+            setLayer(sectionTag, "Data1High", values, 4, NIBBLE_BITS);
+            setLayer(sectionTag, "Data2", values, 8, Byte.SIZE);
+        }
+    }
+
+    // EndlessIDs leaves out the tag of a layer above the highest bit of the values
+    private static void setLayer(NBTTagCompound sectionTag, String tag, int[] values, int shift, int bits) {
+        byte[] layer = new byte[values.length * bits / Byte.SIZE];
+        int allBits = 0;
+        for (int i = 0; i < values.length; i++) {
+            allBits |= values[i];
+            if (bits == Byte.SIZE) {
+                layer[i] = (byte) (values[i] >>> shift);
+            } else {
+                layer[i >> 1] |= (byte) ((values[i] >>> shift & 0xF) << (i & 1) * NIBBLE_BITS);
+            }
+        }
+        if (shift == 0 || allBits >>> shift != 0) {
+            sectionTag.setByteArray(tag, layer);
+        }
     }
 
     public static int[] readEndlessIdsValues(EndlessIdsFormat format, NBTTagCompound sectionTag) {
         int[] values = new int[IPalettizedSection.SIZE];
-        format.readNbt(sectionTag)
-            .copyValues(values);
+        format.readValues(sectionTag, values);
         return values;
     }
 }
